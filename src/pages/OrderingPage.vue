@@ -193,21 +193,82 @@
 
           <!-- 品項彙總（方便叫餐） -->
           <q-separator class="q-my-sm" />
-          <div class="bg-info-hint rounded-borders q-pa-sm">
-            <div class="text-caption text-weight-bold text-primary q-mb-xs">
-              <q-icon name="receipt" size="14px" class="q-mr-xs" />品項彙總
+          <div class="summary-box">
+            <div class="summary-header">
+              <div class="row items-center text-caption text-weight-bold text-primary">
+                <q-icon name="receipt" size="14px" class="q-mr-xs" />
+                <span>品項彙總</span>
+              </div>
+              <q-btn
+                v-if="batchSummaryOrder[batch.batchId]"
+                flat dense no-caps size="xs" color="grey-7" label="恢復預設"
+                @click="resetSummaryOrder(batch.batchId)"
+              />
             </div>
-            <div v-for="s in batch.itemSummary" :key="s.name + '_' + s.qty"
-              class="row items-center text-body2 q-pl-xs">
-              <span class="col">
-                {{ s.name }}
-                <span v-if="s.qty > 1" class="text-grey-7">×{{ s.qty }}</span>
+
+            <div
+              :ref="el => setSummaryListRef(batch.batchId, el)"
+              :class="['summary-list', { 'summary-list--dragging': dragging?.batchId === batch.batchId }]"
+            >
+              <TransitionGroup name="summary-move">
+                <div
+                  v-for="(s, sIdx) in batch.itemSummary"
+                  :key="s.key"
+                  data-summary-row
+                  :class="[
+                    'summary-row text-body2',
+                    {
+                      'summary-row--sortable': batch.itemSummary.length > 1,
+                      'summary-row--dragging': dragging?.batchId === batch.batchId && dragging?.key === s.key
+                    }
+                  ]"
+                >
+                  <span
+                    v-if="batch.itemSummary.length > 1"
+                    class="summary-drag-handle"
+                    title="按住拖曳排序"
+                    @pointerdown="onDragStart($event, batch, s.key)"
+                  >
+                    <q-icon name="drag_indicator" size="16px" />
+                  </span>
+
+                  <span class="summary-count-badge">{{ s.count }} 份</span>
+
+                  <div class="summary-name">
+                    <span>{{ s.name }}</span>
+                    <span v-if="s.qty > 1" class="summary-qty-tag">×{{ s.qty }}</span>
+                  </div>
+
+                  <span class="summary-amount text-grey-7">${{ s.amount }}</span>
+
+                  <div v-if="batch.itemSummary.length > 1" class="summary-arrows">
+                    <q-btn
+                      flat round dense size="xs" icon="keyboard_arrow_up" color="grey-7"
+                      class="summary-move-btn"
+                      :disable="sIdx === 0"
+                      @click="moveSummaryItem(batch, sIdx, sIdx - 1)"
+                    />
+                    <q-btn
+                      flat round dense size="xs" icon="keyboard_arrow_down" color="grey-7"
+                      class="summary-move-btn"
+                      :disable="sIdx === batch.itemSummary.length - 1"
+                      @click="moveSummaryItem(batch, sIdx, sIdx + 1)"
+                    />
+                  </div>
+                </div>
+              </TransitionGroup>
+            </div>
+
+            <div
+              :class="[
+                'summary-footer text-caption text-grey-7',
+                { 'summary-footer--sortable': batch.itemSummary.length > 1 }
+              ]"
+            >
+              <span class="summary-footer-label">
+                合計 <strong class="text-grey-9">{{ batch.portions }}</strong> 份
               </span>
-              <span class="text-primary text-weight-bold q-mr-md">×{{ s.count }}份</span>
-              <span class="text-grey-7" style="min-width:48px;text-align:right">${{ s.amount }}</span>
-            </div>
-            <div class="row justify-end text-caption text-grey-7 q-mt-xs">
-              合計 {{ batch.portions }} 份・${{ batch.batchTotal }}
+              <span class="summary-amount text-weight-bold text-grey-9">${{ batch.batchTotal }}</span>
             </div>
           </div>
         </q-card-section>
@@ -248,7 +309,7 @@
 </template>
 
 <script setup>
-import { ref, computed, reactive, onMounted } from 'vue'
+import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useQuasar } from 'quasar'
 
 import { studentService } from '../services/studentService'
@@ -271,6 +332,38 @@ const extraStudentId = ref(null)
 const hasLoaded = ref(false)
 const addingSelection = reactive({})
 const confirmedOrders = ref([])
+
+// ── 品項彙總自訂排序（存 localStorage，以 batchId 為單位，最多保留 50 筆） ──
+const SUMMARY_ORDER_KEY = 'ordering_batch_summary_order'
+const SUMMARY_ORDER_MAX = 50
+function loadSummaryOrder() {
+  try {
+    return JSON.parse(localStorage.getItem(SUMMARY_ORDER_KEY) || '{}')
+  } catch {
+    return {}
+  }
+}
+const batchSummaryOrder = reactive(loadSummaryOrder())
+function persistSummaryOrder() {
+  try {
+    const keys = Object.keys(batchSummaryOrder)
+    if (keys.length > SUMMARY_ORDER_MAX) {
+      for (const oldKey of keys.slice(0, keys.length - SUMMARY_ORDER_MAX)) {
+        delete batchSummaryOrder[oldKey]
+      }
+    }
+    localStorage.setItem(SUMMARY_ORDER_KEY, JSON.stringify(batchSummaryOrder))
+  } catch {
+    // 略過 storage 不可用情境
+  }
+}
+
+const dragging = ref(null)
+const summaryListRefs = new Map()
+function setSummaryListRef(batchId, el) {
+  if (el) summaryListRefs.set(batchId, el)
+  else summaryListRefs.delete(batchId)
+}
 
 const weekdayNames = { 0: '週日', 1: '週一', 2: '週二', 3: '週三', 4: '週四', 5: '週五', 6: '週六' }
 
@@ -324,17 +417,108 @@ const confirmedBatches = computed(() => {
       for (const item of order.items) {
         const qty = item.qty || 1
         const k = `${item.menuItemId || item.menuItemName}__${qty}`
-        if (!im.has(k)) im.set(k, { name: item.menuItemName, qty, count: 0, amount: 0 })
+        if (!im.has(k)) im.set(k, { key: k, name: item.menuItemName, qty, count: 0, amount: 0 })
         const e = im.get(k)
         e.count += 1
         e.amount += item.price * qty
       }
     }
-    b.itemSummary = [...im.values()].sort((a, c) => c.count - a.count || a.name.localeCompare(c.name, 'zh-TW'))
+    const summary = [...im.values()].sort(
+      (a, c) => c.count - a.count || a.name.localeCompare(c.name, 'zh-TW')
+    )
+    const customOrder = batchSummaryOrder[b.batchId]
+    if (customOrder?.length) {
+      const orderMap = new Map(customOrder.map((k, idx) => [k, idx]))
+      summary.sort((a, c) => {
+        const ia = orderMap.has(a.key) ? orderMap.get(a.key) : Number.MAX_SAFE_INTEGER
+        const ic = orderMap.has(c.key) ? orderMap.get(c.key) : Number.MAX_SAFE_INTEGER
+        return ia - ic
+      })
+    }
+    b.itemSummary = summary
     b.portions = b.itemSummary.reduce((s, i) => s + i.count, 0)
   }
   return batches.sort((a, b) => (a.datetime || '').localeCompare(b.datetime || ''))
 })
+
+function moveSummaryItem(batch, fromIdx, toIdx) {
+  const list = batch.itemSummary
+  if (toIdx < 0 || toIdx >= list.length || fromIdx === toIdx) return
+  const keys = list.map(i => i.key)
+  const [moved] = keys.splice(fromIdx, 1)
+  keys.splice(toIdx, 0, moved)
+  delete batchSummaryOrder[batch.batchId]
+  batchSummaryOrder[batch.batchId] = keys
+  persistSummaryOrder()
+}
+
+function resetSummaryOrder(batchId) {
+  delete batchSummaryOrder[batchId]
+  persistSummaryOrder()
+}
+
+function onDragStart(e, batch, itemKey) {
+  if (e.pointerType === 'mouse' && e.button !== 0) return
+  e.preventDefault()
+  dragging.value = { batchId: batch.batchId, key: itemKey }
+  document.body.style.userSelect = 'none'
+  document.body.style.cursor = 'grabbing'
+  window.addEventListener('pointermove', onDragMove)
+  window.addEventListener('pointerup', onDragEnd)
+  window.addEventListener('pointercancel', onDragEnd)
+}
+
+function onDragMove(e) {
+  if (!dragging.value) return
+  const batch = confirmedBatches.value.find(b => b.batchId === dragging.value.batchId)
+  if (!batch) {
+    onDragEnd()
+    return
+  }
+  const curIdx = batch.itemSummary.findIndex(i => i.key === dragging.value.key)
+  if (curIdx < 0) return
+
+  const container = summaryListRefs.get(batch.batchId)
+  if (!container) return
+  const rows = container.querySelectorAll('[data-summary-row]')
+  if (rows.length !== batch.itemSummary.length) return
+
+  const rects = [...rows].map(r => r.getBoundingClientRect())
+  const curHeight = rects[curIdx].height
+  let targetIdx = curIdx
+
+  while (targetIdx > 0) {
+    const prev = rects[targetIdx - 1]
+    const threshold = prev.top + Math.min(prev.height / 2, curHeight)
+    if (e.clientY < threshold) targetIdx--
+    else break
+  }
+
+  if (targetIdx === curIdx) {
+    while (targetIdx < rects.length - 1) {
+      const next = rects[targetIdx + 1]
+      const threshold = next.bottom - Math.min(next.height / 2, curHeight)
+      if (e.clientY > threshold) targetIdx++
+      else break
+    }
+  }
+
+  if (targetIdx !== curIdx) {
+    moveSummaryItem(batch, curIdx, targetIdx)
+  }
+}
+
+function onDragEnd() {
+  if (!dragging.value) return
+  dragging.value = null
+  document.body.style.userSelect = ''
+  document.body.style.cursor = ''
+  window.removeEventListener('pointermove', onDragMove)
+  window.removeEventListener('pointerup', onDragEnd)
+  window.removeEventListener('pointercancel', onDragEnd)
+}
+
+onBeforeUnmount(onDragEnd)
 
 const confirmedTotal = computed(() => confirmedBatches.value.reduce((s, b) => s + b.batchTotal, 0))
 const confirmedStudentCount = computed(() => new Set(confirmedOrders.value.map(o => o.studentId)).size)
@@ -474,3 +658,228 @@ async function confirmOrder() {
   await loadConfirmedOrders()
 }
 </script>
+
+<style scoped>
+.summary-box {
+  width: 100%;
+  background-color: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.09);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.summary-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 12px;
+  background-color: #f7f8fa;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.summary-row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) minmax(52px, auto);
+  column-gap: 10px;
+  align-items: center;
+  padding: 7px 12px;
+  background-color: #ffffff;
+  transition: background-color 0.12s ease;
+}
+
+.summary-row--sortable {
+  grid-template-columns: 20px 58px minmax(0, 1fr) minmax(52px, auto) 46px;
+}
+
+.summary-row:nth-child(even) {
+  background-color: #f4f5f7;
+}
+
+.summary-row:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 13%, #ffffff);
+}
+
+.summary-row.summary-row--dragging {
+  background-color: color-mix(in srgb, var(--q-primary) 22%, #ffffff);
+  box-shadow: inset 3px 0 0 var(--q-primary), 0 2px 8px rgba(0, 0, 0, 0.12);
+  position: relative;
+  z-index: 2;
+}
+
+.summary-drag-handle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 26px;
+  color: #a0a4aa;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 4px;
+  transition: color 0.12s ease, background-color 0.12s ease;
+}
+
+.summary-drag-handle:hover {
+  color: var(--q-primary);
+  background-color: rgba(0, 0, 0, 0.05);
+}
+
+.summary-drag-handle:active {
+  cursor: grabbing;
+}
+
+.summary-count-badge {
+  display: inline-block;
+  width: 100%;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background-color: color-mix(in srgb, var(--q-primary) 12%, transparent);
+  color: var(--q-primary);
+  font-size: 13px;
+  font-weight: 700;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.summary-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+  word-break: break-word;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.summary-qty-tag {
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background-color: rgba(0, 0, 0, 0.06);
+  color: #616161;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-amount {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.summary-arrows {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 2px;
+  opacity: 0.5;
+  transition: opacity 0.15s ease;
+}
+
+.summary-row:hover .summary-arrows,
+.summary-row--dragging .summary-arrows {
+  opacity: 1;
+}
+
+.summary-move-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  min-height: 22px;
+}
+
+.summary-footer {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr) minmax(52px, auto);
+  column-gap: 10px;
+  align-items: center;
+  padding: 7px 12px;
+  background-color: #f7f8fa;
+  border-top: 1px solid rgba(0, 0, 0, 0.07);
+}
+
+.summary-footer-label {
+  grid-column: 1 / 3;
+}
+
+.summary-footer--sortable {
+  grid-template-columns: 20px 58px minmax(0, 1fr) minmax(52px, auto) 46px;
+}
+
+.summary-footer--sortable .summary-footer-label {
+  grid-column: 2 / 4;
+}
+
+.summary-move-move {
+  transition: transform 0.15s ease;
+}
+
+.summary-list--dragging .summary-move-move {
+  transition: none !important;
+}
+
+@media (max-width: 480px) {
+  .summary-header,
+  .summary-row,
+  .summary-footer {
+    padding-left: 8px;
+    padding-right: 8px;
+    column-gap: 6px;
+  }
+
+  .summary-row,
+  .summary-footer {
+    grid-template-columns: 52px minmax(0, 1fr) minmax(46px, auto);
+  }
+
+  .summary-row--sortable,
+  .summary-footer--sortable {
+    grid-template-columns: 18px 52px minmax(0, 1fr) minmax(46px, auto) 44px;
+  }
+
+  .summary-arrows {
+    opacity: 0.75;
+  }
+}
+</style>
+
+<style>
+body.body--dark .summary-box {
+  background-color: #242526;
+  border-color: rgba(255, 255, 255, 0.1);
+}
+body.body--dark .summary-header,
+body.body--dark .summary-footer {
+  background-color: #2c2d2f;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+body.body--dark .summary-row {
+  background-color: #242526;
+}
+body.body--dark .summary-row:nth-child(even) {
+  background-color: #2d2f31;
+}
+body.body--dark .summary-row:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 16%, #242526);
+}
+body.body--dark .summary-row.summary-row--dragging {
+  background-color: color-mix(in srgb, var(--q-primary) 26%, #242526);
+  box-shadow: inset 3px 0 0 var(--q-primary), 0 2px 10px rgba(0, 0, 0, 0.45);
+}
+body.body--dark .summary-drag-handle {
+  color: #7c8085;
+}
+body.body--dark .summary-drag-handle:hover {
+  background-color: rgba(255, 255, 255, 0.08);
+}
+body.body--dark .summary-count-badge {
+  background-color: color-mix(in srgb, var(--q-primary) 18%, transparent);
+}
+body.body--dark .summary-qty-tag {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: #d0d2d6;
+}
+</style>
