@@ -1,1 +1,0 @@
-import{Wt as e,dn as t,ft as n,rn as r}from"./index-BexXuxmK.js";var i=e({name:`QTr`,props:{props:Object,noHover:Boolean},setup(e,{slots:i}){let a=r(()=>`q-tr`+(e.props===void 0||e.props.header===!0?``:` `+e.props.__trClass)+(e.noHover===!0?` q-tr--no-hover`:``));return()=>t(`tr`,{style:e.props?.__trStyle,class:a.value},n(i.default))}});export{i as t};

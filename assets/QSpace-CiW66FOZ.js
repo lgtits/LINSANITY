@@ -1,1 +1,0 @@
-import{Wt as e,dn as t}from"./index-BexXuxmK.js";var n=e({name:`QSpace`,setup(){let e=t(`div`,{class:`q-space`});return()=>e}});export{n as t};
