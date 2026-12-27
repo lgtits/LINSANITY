@@ -1,0 +1,1 @@
+import{fn as e}from"./index-BexXuxmK.js";function t(){return e(`_q_`)}export{t};
