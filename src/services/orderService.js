@@ -12,10 +12,13 @@ const toApp = o => ({
   datetime: fmtDT(o.datetime),
   restaurantId: o.restaurant_id,
   restaurantName: o.restaurant_name,
-  studentId: o.student_id,
-  studentName: o.student_name,
+  studentId: o.student_id || null,
+  studentName: o.student_name || '',
+  staffId: o.staff_id || null,
+  staffName: o.staff_name || '',
+  isStaff: Boolean(o.staff_id || (!o.student_id && o.staff_name)),
   grade: o.grade,
-  parentId: o.parent_id,
+  parentId: o.parent_id || null,
   total: Number(o.total),
   items: (o.order_items || []).map(i => ({
     itemId: i.id,
@@ -26,23 +29,33 @@ const toApp = o => ({
   }))
 })
 
+const normalizeDemo = o => ({
+  ...o,
+  studentId: o.studentId || null,
+  studentName: o.studentName || '',
+  staffId: o.staffId || null,
+  staffName: o.staffName || '',
+  isStaff: Boolean(o.staffId || (!o.studentId && o.staffName)),
+  parentId: o.parentId || null
+})
+
 export const orderService = {
   async getAll() {
-    if (isDemoMode) return api.get('orders')
+    if (isDemoMode) return (await api.get('orders')).map(normalizeDemo)
     const { data, error } = await supabase.from('orders').select('*, order_items(*)')
     if (error) throw error
     return data.map(toApp)
   },
 
   async getByDate(date) {
-    if (isDemoMode) return api.get('orders', { date })
+    if (isDemoMode) return (await api.get('orders', { date })).map(normalizeDemo)
     const { data, error } = await supabase.from('orders').select('*, order_items(*)').eq('date', date)
     if (error) throw error
     return data.map(toApp)
   },
 
   async getToday() {
-    if (isDemoMode) return api.get('todayOrders')
+    if (isDemoMode) return (await api.get('todayOrders')).map(normalizeDemo)
     const { data, error } = await supabase.from('orders').select('*, order_items(*)').eq('date', today())
     if (error) throw error
     return data.map(toApp)
@@ -53,9 +66,30 @@ export const orderService = {
   async getConfirmedByDate(date) {
     if (isDemoMode) {
       const all = await api.get('todayOrders')
-      return all.filter(o => o.date === date)
+      return all.filter(o => o.date === date).map(normalizeDemo)
     }
     const { data, error } = await supabase.from('orders').select('*, order_items(*)').eq('date', date)
+    if (error) throw error
+    return data.map(toApp)
+  },
+
+  async getByStaff(staffId) {
+    if (isDemoMode) {
+      const [hist, todayList] = await Promise.all([api.get('orders'), api.get('todayOrders')])
+      const byId = new Map()
+      for (const o of [...hist, ...todayList]) {
+        if (o.staffId === staffId) byId.set(o.id, normalizeDemo(o))
+      }
+      return [...byId.values()].sort((a, b) =>
+        (b.datetime || b.date || '').localeCompare(a.datetime || a.date || '')
+      )
+    }
+    const { data, error } = await supabase
+      .from('orders')
+      .select('*, order_items(*)')
+      .eq('staff_id', staffId)
+      .order('date', { ascending: false })
+      .order('datetime', { ascending: false })
     if (error) throw error
     return data.map(toApp)
   },

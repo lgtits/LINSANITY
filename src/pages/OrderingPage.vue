@@ -29,18 +29,21 @@
       </q-card-section>
     </q-card>
 
-    <!-- 學生點餐列表 -->
+    <!-- 點餐名單（學生與老師） -->
     <template v-if="studentOrders.length">
-      <div class="text-subtitle2 text-grey-8 q-mb-sm">學生點餐（{{ studentOrders.length }} 位）</div>
+      <div class="text-subtitle2 text-grey-8 q-mb-sm">點餐名單（{{ studentOrders.length }} 位）</div>
 
-      <q-card v-for="(order, idx) in studentOrders" :key="order.studentId" class="q-mb-sm" flat bordered>
+      <q-card v-for="(order, idx) in studentOrders" :key="order.key" class="q-mb-sm" flat bordered>
         <q-card-section class="q-py-sm">
-          <!-- 學生 header -->
+          <!-- header -->
           <div class="row items-center q-mb-sm">
             <div class="col">
-              <span class="text-weight-bold">{{ order.studentName }}</span>
-              <span class="text-caption text-grey-6 q-ml-sm">{{ order.grade }}年級</span>
-              <q-badge v-if="!order.scheduled" color="grey" class="q-ml-xs">加入</q-badge>
+              <span class="text-weight-bold">{{ order.name }}</span>
+              <q-badge v-if="order.isStaff" color="teal" class="q-ml-sm">老師</q-badge>
+              <template v-else>
+                <span class="text-caption text-grey-6 q-ml-sm">{{ order.grade }}年級</span>
+                <q-badge v-if="!order.scheduled" color="grey" class="q-ml-xs">加入</q-badge>
+              </template>
             </div>
             <q-btn flat round dense icon="close" color="negative" size="sm" @click="removeStudent(idx)" />
           </div>
@@ -84,7 +87,7 @@
 
           <!-- 加餐點 -->
           <q-select
-            v-model="addingSelection[order.studentId]"
+            v-model="addingSelection[order.key]"
             :options="menuOptions"
             :label="order.items.length ? '＋ 再加一個餐點' : '選擇餐點'"
             outlined dense emit-value map-options clearable
@@ -105,20 +108,39 @@
     <div v-else class="text-center text-grey q-pa-xl">
       <q-icon name="restaurant_menu" size="64px" class="q-mb-md" /><br>
       <div class="text-h6">
-        {{ hasLoaded ? '今日無學生點餐' : '請選擇日期與餐廳後點擊「載入學生」' }}
+        {{ hasLoaded ? '今日無學生點餐，可下方手動加入學生或老師' : '請選擇日期與餐廳後點擊「載入學生」或下方加入老師' }}
       </div>
     </div>
 
-    <!-- 加入其他學生（載入後顯示，不論人數） -->
-    <q-select
-      v-if="hasLoaded"
-      v-model="extraStudentId"
-      :options="extraStudentOptions"
-      label="＋ 加入其他學生"
-      outlined dense emit-value map-options clearable
-      class="q-mb-lg"
-      @update:model-value="addExtraStudent"
-    />
+    <!-- 加入其他學生 / 老師 -->
+    <div v-if="hasLoaded || selectedRestaurantId" class="row q-col-gutter-sm q-mb-lg">
+      <div v-if="hasLoaded" class="col-12 col-sm-6">
+        <q-select
+          v-model="extraStudentId"
+          :options="extraStudentOptions"
+          label="＋ 加入其他學生"
+          outlined dense emit-value map-options clearable
+          @update:model-value="addExtraStudent"
+        />
+      </div>
+      <div v-if="selectedRestaurantId" :class="hasLoaded ? 'col-12 col-sm-6' : 'col-12'">
+        <q-select
+          v-model="extraStaffId"
+          :options="extraStaffOptions"
+          label="＋ 加入老師／員工"
+          outlined dense emit-value map-options clearable
+          @update:model-value="addExtraStaff"
+        >
+          <template #no-option>
+            <q-item>
+              <q-item-section class="text-grey">
+                {{ allStaff.length ? '所有老師／員工皆已在名單中' : '尚無資料，請先至「老師 / 員工」新增' }}
+              </q-item-section>
+            </q-item>
+          </template>
+        </q-select>
+      </div>
+    </div>
 
     <!-- 點餐總覽 -->
     <q-card v-if="studentOrders.length" class="bg-subtle" flat bordered>
@@ -126,9 +148,12 @@
         <div class="text-subtitle1 text-weight-bold q-mb-md">
           <q-icon name="receipt_long" class="q-mr-xs" />點餐總覽
         </div>
-        <div v-for="order in orderedStudents" :key="order.studentId" class="q-mb-sm">
+        <div v-for="order in orderedStudents" :key="order.key" class="q-mb-sm">
           <div class="row items-center justify-between">
-            <span class="text-weight-bold">{{ order.studentName }}</span>
+            <div>
+              <span class="text-weight-bold">{{ order.name }}</span>
+              <q-badge v-if="order.isStaff" color="teal" outline class="q-ml-xs" style="font-size:11px">老師</q-badge>
+            </div>
             <span class="text-primary text-weight-bold">${{ getSubtotal(order) }}</span>
           </div>
           <div v-for="item in order.items" :key="item.itemId"
@@ -150,7 +175,7 @@
       <q-card-actions align="right" class="q-pa-md">
         <q-btn color="primary" icon="check_circle" label="確認點餐" size="md"
           :disable="grandTotal === 0" @click="confirmOrder">
-          <q-tooltip v-if="grandTotal === 0">請先為學生選擇餐點</q-tooltip>
+          <q-tooltip v-if="grandTotal === 0">請先選擇餐點</q-tooltip>
         </q-btn>
       </q-card-actions>
     </q-card>
@@ -162,7 +187,7 @@
         <div>
           <div class="text-subtitle1 text-weight-bold">{{ orderDate }} 已確認訂單</div>
           <div class="text-caption text-grey-6">
-            {{ confirmedBatches.length }} 筆・{{ confirmedStudentCount }} 位學生・共 ${{ confirmedTotal }}
+            {{ confirmedBatches.length }} 筆・{{ confirmedPeopleText }}・共 ${{ confirmedTotal }}
           </div>
         </div>
       </div>
@@ -180,7 +205,10 @@
 
           <div v-for="order in batch.studentOrders" :key="order.id" class="q-pl-sm q-mb-xs">
             <div class="row items-start text-body2">
-              <span class="text-weight-medium q-mr-md" style="min-width:64px">{{ order.studentName }}</span>
+              <span class="text-weight-medium q-mr-md" style="min-width:84px">
+                {{ order.isStaff ? order.staffName : order.studentName }}
+                <q-badge v-if="order.isStaff" color="teal" outline class="q-ml-xs" style="font-size:10px">老師</q-badge>
+              </span>
               <div class="col">
                 <div v-for="item in order.items" :key="item.itemId" class="row text-grey-7">
                   <span class="col">{{ item.menuItemName }}<span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span></span>
@@ -313,6 +341,7 @@ import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
 import { useQuasar } from 'quasar'
 
 import { studentService } from '../services/studentService'
+import { staffService } from '../services/staffService'
 import { restaurantService } from '../services/restaurantService'
 import { orderService } from '../services/orderService'
 import { mealService } from '../services/mealService'
@@ -326,9 +355,11 @@ const orderDate = ref(today)
 const selectedRestaurantId = ref(null)
 const studentOrders = ref([])
 const allStudents = ref([])
+const allStaff = ref([])
 const restaurants = ref([])
 const menuItems = ref([])
 const extraStudentId = ref(null)
+const extraStaffId = ref(null)
 const hasLoaded = ref(false)
 const addingSelection = reactive({})
 const confirmedOrders = ref([])
@@ -383,10 +414,16 @@ const menuOptions = computed(() =>
 const orderedStudents = computed(() => studentOrders.value.filter(o => o.items.length > 0))
 const grandTotal = computed(() => orderedStudents.value.reduce((s, o) => s + getSubtotal(o), 0))
 const extraStudentOptions = computed(() => {
-  const inList = new Set(studentOrders.value.map(o => o.studentId))
+  const inList = new Set(studentOrders.value.filter(o => !o.isStaff).map(o => o.studentId))
   return allStudents.value
     .filter(s => !inList.has(s.id))
     .map(s => ({ label: `${s.name}（${s.grade}年級）`, value: s.id }))
+})
+const extraStaffOptions = computed(() => {
+  const inList = new Set(studentOrders.value.filter(o => o.isStaff).map(o => o.staffId))
+  return allStaff.value
+    .filter(t => !inList.has(t.id))
+    .map(t => ({ label: t.notes ? `${t.name}（${t.notes}）` : t.name, value: t.id }))
 })
 
 // ── 已確認訂單：依 batchId 分組 ──
@@ -521,7 +558,18 @@ function onDragEnd() {
 onBeforeUnmount(onDragEnd)
 
 const confirmedTotal = computed(() => confirmedBatches.value.reduce((s, b) => s + b.batchTotal, 0))
-const confirmedStudentCount = computed(() => new Set(confirmedOrders.value.map(o => o.studentId)).size)
+const confirmedStudentCount = computed(() =>
+  new Set(confirmedOrders.value.filter(o => !o.isStaff).map(o => o.studentId || o.studentName)).size
+)
+const confirmedStaffCount = computed(() =>
+  new Set(confirmedOrders.value.filter(o => o.isStaff).map(o => o.staffId || o.staffName)).size
+)
+const confirmedPeopleText = computed(() => {
+  const parts = []
+  if (confirmedStudentCount.value) parts.push(`${confirmedStudentCount.value} 位學生`)
+  if (confirmedStaffCount.value) parts.push(`${confirmedStaffCount.value} 位老師`)
+  return parts.length ? parts.join('・') : '0 位'
+})
 
 function getSubtotal(order) {
   return order.items.reduce((s, i) => s + i.price * (i.qty || 1), 0)
@@ -536,8 +584,35 @@ function batchUid() {
 }
 
 function makeOrder(s, scheduled = true) {
-  addingSelection[s.id] = null
-  return { studentId: s.id, studentName: s.name, grade: s.grade, parentId: s.parentId, items: [], scheduled }
+  const key = `student_${s.id}`
+  addingSelection[key] = null
+  return {
+    key,
+    isStaff: false,
+    studentId: s.id,
+    staffId: null,
+    name: s.name,
+    grade: s.grade,
+    parentId: s.parentId,
+    items: [],
+    scheduled
+  }
+}
+
+function makeStaffOrder(t) {
+  const key = `staff_${t.id}`
+  addingSelection[key] = null
+  return {
+    key,
+    isStaff: true,
+    studentId: null,
+    staffId: t.id,
+    name: t.name,
+    grade: null,
+    parentId: null,
+    items: [],
+    scheduled: false
+  }
 }
 
 function addItemToOrder(order, menuItemId) {
@@ -551,7 +626,7 @@ function addItemToOrder(order, menuItemId) {
     price: item.price,
     qty: item.defaultQty || 1
   })
-  addingSelection[order.studentId] = null
+  addingSelection[order.key] = null
 }
 
 function removeItem(order, idx) { order.items.splice(idx, 1) }
@@ -563,8 +638,11 @@ async function loadConfirmedOrders() {
 
 onMounted(async () => {
   try {
-    allStudents.value = await studentService.getAll()
-    restaurants.value = await restaurantService.getAll()
+    ;[allStudents.value, restaurants.value, allStaff.value] = await Promise.all([
+      studentService.getAll(),
+      restaurantService.getAll(),
+      staffService.getAll().catch(() => [])
+    ])
     await loadConfirmedOrders()
   } finally {
     loading.value = false
@@ -587,7 +665,8 @@ async function loadStudents() {
   menuItems.value = await restaurantService.getMenuItems(selectedRestaurantId.value)
   const wd = currentWeekday.value
   const scheduled = allStudents.value.filter(s => s.scheduleDays.includes(wd))
-  studentOrders.value = scheduled.map(s => makeOrder(s, true))
+  const existingStaff = studentOrders.value.filter(o => o.isStaff)
+  studentOrders.value = [...scheduled.map(s => makeOrder(s, true)), ...existingStaff]
   hasLoaded.value = true
   $q.notify({ message: `已載入 ${scheduled.length} 位學生（${weekdayText.value}）`, color: 'info', icon: 'group' })
 }
@@ -597,6 +676,13 @@ function addExtraStudent(studentId) {
   const s = allStudents.value.find(x => x.id === studentId)
   if (s) studentOrders.value.push(makeOrder(s, false))
   extraStudentId.value = null
+}
+
+function addExtraStaff(staffId) {
+  if (!staffId) return
+  const t = allStaff.value.find(x => x.id === staffId)
+  if (t) studentOrders.value.push(makeStaffOrder(t))
+  extraStaffId.value = null
 }
 
 function removeStudent(idx) { studentOrders.value.splice(idx, 1) }
@@ -639,14 +725,18 @@ async function confirmOrder() {
       batchId, date: orderDate.value, datetime,
       restaurantId: selectedRestaurantId.value,
       restaurantName: restaurant.name,
-      studentId: o.studentId,
-      studentName: o.studentName,
-      grade: o.grade,
-      parentId: o.parentId,
+      studentId: o.isStaff ? null : o.studentId,
+      studentName: o.isStaff ? null : o.name,
+      grade: o.isStaff ? null : o.grade,
+      parentId: o.isStaff ? null : o.parentId,
+      staffId: o.isStaff ? o.staffId : null,
+      staffName: o.isStaff ? o.name : null,
       items: o.items
     })
-    const itemsText = o.items.map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName).join('、')
-    await mealService.deduct(o.parentId, o.studentId, total, `${restaurant.name} - ${itemsText}`, orderDate.value)
+    if (!o.isStaff) {
+      const itemsText = o.items.map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName).join('、')
+      await mealService.deduct(o.parentId, o.studentId, total, `${restaurant.name} - ${itemsText}`, orderDate.value)
+    }
   }
 
   $q.notify({

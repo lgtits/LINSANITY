@@ -16,6 +16,7 @@ if (!folder) { console.error('請指定備份資料夾：node scripts/restore-su
 const TABLES = [
   ['parents', 'id'],
   ['students', 'id'],
+  ['staff', 'id'],
   ['restaurants', 'id'],
   ['menu_items', 'id'],
   ['orders', 'id'],

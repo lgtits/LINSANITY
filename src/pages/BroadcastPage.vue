@@ -343,6 +343,7 @@ const parentRows = computed(() =>
 const parentsWithDateActivity = computed(() => {
   const ids = new Set()
   for (const o of dateOrders.value) {
+    if (!o.studentId) continue
     const pid = students.value.find(s => s.id === o.studentId)?.parentId
     if (pid) ids.add(pid)
   }

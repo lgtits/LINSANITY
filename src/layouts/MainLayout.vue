@@ -268,6 +268,7 @@ const singleNavItems = [
   { to: '/ordering', icon: 'restaurant_menu', label: '點餐' },
   { to: '/meals', icon: 'account_balance_wallet', label: '餐費記錄' },
   { to: '/restaurants', icon: 'restaurant', label: '訂餐管理' },
+  { to: '/staff', icon: 'badge', label: '老師 / 員工' },
 ]
 
 const tuitionNavItems = [
@@ -291,6 +292,7 @@ const allTitles = {
   '/ordering': '點餐',
   '/meals': '餐費記錄',
   '/restaurants': '訂餐管理',
+  '/staff': '老師 / 員工',
   '/tuition': '費率計算',
   '/tuition/rates': '費率管理',
   '/tuition/attendance': '簽到記錄',

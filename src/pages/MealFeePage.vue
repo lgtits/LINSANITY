@@ -20,12 +20,12 @@
                   {{ todayStr }}（{{ todayWeekday }}）
                 </div>
                 <div class="text-body2 text-grey-6">
-                  {{ todayRecords.length }} 位學生・共 ${{ todayTotal }}
+                  {{ todayPeopleText }}・共 ${{ todayTotal }}
                 </div>
               </div>
               <div class="col-auto row q-gutter-xs">
                 <q-btn outline icon="content_copy" label="複製全班通知" color="primary" size="sm"
-                  :disable="!todayRecords.length" @click="copyAllNotification" />
+                  :disable="!todayStudentCount" @click="copyAllNotification" />
                 <q-btn outline icon="file_download" label="匯出 Excel" color="positive" size="sm"
                   :disable="!todayRecords.length" @click="exportTodayExcel" />
               </div>
@@ -42,8 +42,9 @@
             <template #header>
               <q-item-section>
                 <q-item-label class="text-weight-bold">
-                  {{ record.studentName }}
-                  <span class="text-body2 text-grey-6 q-ml-xs">{{ record.grade }}年級</span>
+                  {{ record.displayName }}
+                  <q-badge v-if="record.isStaff" color="teal" class="q-ml-xs">老師</q-badge>
+                  <span v-else class="text-body2 text-grey-6 q-ml-xs">{{ record.grade }}年級</span>
                 </q-item-label>
                 <q-item-label caption>
                   {{ record.orders.length }} 筆訂單・{{ record.orders.map(o => o.restaurantName).join('、') }}
@@ -52,7 +53,7 @@
               <q-item-section side>
                 <div class="row items-center q-gutter-xs">
                   <span class="text-subtitle2 text-primary text-weight-bold">${{ record.totalAmount }}</span>
-                  <q-btn flat round dense icon="content_copy" color="grey-6" size="sm"
+                  <q-btn v-if="!record.isStaff" flat round dense icon="content_copy" color="grey-6" size="sm"
                     @click.stop="copyOneStudentNotification(record)">
                     <q-tooltip>複製此學生通知</q-tooltip>
                   </q-btn>
@@ -101,12 +102,12 @@
           <q-card-section class="q-pa-sm">
             <div class="row q-col-gutter-xs items-end">
               <div class="col-12 col-sm-3">
-                <q-input v-model="orderSearch" label="搜尋學生" outlined dense clearable>
+                <q-input v-model="orderSearch" label="搜尋姓名" outlined dense clearable>
                   <template #prepend><q-icon name="search" size="sm" /></template>
                 </q-input>
               </div>
               <div class="col-6 col-sm-2">
-                <q-select v-model="orderGrade" :options="gradeFilterOptions" label="年級"
+                <q-select v-model="orderGrade" :options="gradeFilterOptions" label="身分 / 年級"
                   outlined dense emit-value map-options clearable />
               </div>
               <div class="col-6 col-sm-2">
@@ -139,8 +140,9 @@
             <template #header>
               <q-item-section>
                 <q-item-label class="text-weight-bold">
-                  {{ record.studentName }}
-                  <span class="text-body2 text-grey-6 q-ml-xs">{{ record.grade }}年級</span>
+                  {{ record.displayName }}
+                  <q-badge v-if="record.isStaff" color="teal" class="q-ml-xs">老師</q-badge>
+                  <span v-else class="text-body2 text-grey-6 q-ml-xs">{{ record.grade }}年級</span>
                 </q-item-label>
                 <q-item-label caption>
                   {{ record.date }} ・ {{ record.orders.map(o => o.restaurantName).join('、') }}
@@ -223,7 +225,8 @@ const $q = useQuasar()
 const loading = ref(true)
 
 const gradeFilterOptions = [
-  { label: '全部年級', value: null },
+  { label: '全部', value: null },
+  { label: '老師 / 員工', value: 'staff' },
   ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ label: `${n}年級`, value: n }))
 ]
 
@@ -260,16 +263,22 @@ function parentIdOf(studentId) {
 }
 
 
-function groupByStudent(orderList) {
+function groupByPerson(orderList) {
   const map = new Map()
   for (const order of orderList) {
-    const key = `${order.date}_${order.studentId}`
+    const isStaff = order.isStaff
+    const personKey = isStaff
+      ? `staff_${order.staffId || order.staffName}`
+      : `student_${order.studentId || order.studentName}`
+    const key = `${order.date}_${personKey}`
     if (!map.has(key)) {
       map.set(key, {
         key,
         date: order.date,
+        isStaff,
         studentId: order.studentId,
-        studentName: order.studentName,
+        staffId: order.staffId,
+        displayName: isStaff ? order.staffName : order.studentName,
         grade: order.grade,
         orders: [],
         totalAmount: 0
@@ -283,12 +292,22 @@ function groupByStudent(orderList) {
 }
 
 const todayRecords = computed(() => {
-  const recs = groupByStudent(todayOrders.value)
-  return recs.sort((a, b) =>
-    a.grade !== b.grade ? a.grade - b.grade : a.studentName.localeCompare(b.studentName, 'zh-TW')
-  )
+  const recs = groupByPerson(todayOrders.value)
+  return recs.sort((a, b) => {
+    if (a.isStaff !== b.isStaff) return a.isStaff ? 1 : -1
+    if (!a.isStaff && a.grade !== b.grade) return a.grade - b.grade
+    return a.displayName.localeCompare(b.displayName, 'zh-TW')
+  })
 })
 
+const todayStudentCount = computed(() => todayRecords.value.filter(r => !r.isStaff).length)
+const todayStaffCount = computed(() => todayRecords.value.filter(r => r.isStaff).length)
+const todayPeopleText = computed(() => {
+  const parts = []
+  if (todayStudentCount.value) parts.push(`${todayStudentCount.value} 位學生`)
+  if (todayStaffCount.value) parts.push(`${todayStaffCount.value} 位老師`)
+  return parts.length ? parts.join('・') : '0 位學生'
+})
 const todayTotal = computed(() => todayRecords.value.reduce((s, r) => s + r.totalAmount, 0))
 
 const orderSearch   = ref('')
@@ -309,23 +328,24 @@ const pageSizeOptions = [
 const sortOptions = [
   { label: '日期（新→舊）', value: 'date_desc' },
   { label: '日期（舊→新）', value: 'date_asc' },
-  { label: '學生姓名',       value: 'name' },
+  { label: '姓名',           value: 'name' },
   { label: '年級',           value: 'grade' },
   { label: '金額（高→低）',  value: 'total_desc' }
 ]
 
 const historyRecords = computed(() => {
-  let recs = groupByStudent(historyOrders.value)
+  let recs = groupByPerson(historyOrders.value)
   const q = orderSearch.value?.trim().toLowerCase()
-  if (q) recs = recs.filter(r => r.studentName.toLowerCase().includes(q))
-  if (orderGrade.value !== null) recs = recs.filter(r => r.grade === orderGrade.value)
+  if (q) recs = recs.filter(r => r.displayName.toLowerCase().includes(q))
+  if (orderGrade.value === 'staff') recs = recs.filter(r => r.isStaff)
+  else if (orderGrade.value !== null) recs = recs.filter(r => !r.isStaff && r.grade === orderGrade.value)
   if (orderDateFrom.value) recs = recs.filter(r => r.date >= orderDateFrom.value)
   if (orderDateTo.value)   recs = recs.filter(r => r.date <= orderDateTo.value)
   const sorters = {
-    date_desc:  (a, b) => b.date.localeCompare(a.date)  || a.studentName.localeCompare(b.studentName, 'zh-TW'),
-    date_asc:   (a, b) => a.date.localeCompare(b.date)  || a.studentName.localeCompare(b.studentName, 'zh-TW'),
-    name:       (a, b) => a.studentName.localeCompare(b.studentName, 'zh-TW') || b.date.localeCompare(a.date),
-    grade:      (a, b) => a.grade - b.grade || b.date.localeCompare(a.date),
+    date_desc:  (a, b) => b.date.localeCompare(a.date)  || a.displayName.localeCompare(b.displayName, 'zh-TW'),
+    date_asc:   (a, b) => a.date.localeCompare(b.date)  || a.displayName.localeCompare(b.displayName, 'zh-TW'),
+    name:       (a, b) => a.displayName.localeCompare(b.displayName, 'zh-TW') || b.date.localeCompare(a.date),
+    grade:      (a, b) => (a.isStaff ? 99 : a.grade) - (b.isStaff ? 99 : b.grade) || b.date.localeCompare(a.date),
     total_desc: (a, b) => b.totalAmount - a.totalAmount
   }
   return [...recs].sort(sorters[orderSort.value])
@@ -376,33 +396,54 @@ async function refreshOrders() {
 
 // ── 刪除訂單 ──
 function confirmDeleteOrder(order) {
+  const personName = order.isStaff ? order.staffName : order.studentName
   $q.dialog({
     title: '刪除訂單',
-    message: `刪除 ${order.studentName}「${order.restaurantName}」的訂單，並退款 $${order.total}？`,
+    message: order.isStaff
+      ? `刪除 ${personName}「${order.restaurantName}」的訂單（$${order.total}）？`
+      : `刪除 ${personName}「${order.restaurantName}」的訂單，並退款 $${order.total}？`,
     cancel: { flat: true, label: '取消' },
-    ok: { color: 'negative', label: '刪除並退款' },
+    ok: { color: 'negative', label: order.isStaff ? '刪除' : '刪除並退款' },
     persistent: true
   }).onOk(async () => {
     await orderService.deleteOrder(order.id)
-    await mealService.topup(parentIdOf(order.studentId), order.total, `退款：${order.restaurantName} ${order.date}`)
+    if (!order.isStaff) {
+      await mealService.topup(parentIdOf(order.studentId), order.total, `退款：${order.restaurantName} ${order.date}`)
+    }
     await refreshOrders()
-    $q.notify({ message: `已退款 $${order.total} 給 ${order.studentName}`, color: 'positive', icon: 'savings' })
+    $q.notify({
+      message: order.isStaff
+        ? `已刪除 ${personName} 的訂單`
+        : `已退款 $${order.total} 給 ${personName}`,
+      color: 'positive',
+      icon: order.isStaff ? 'delete' : 'savings'
+    })
   })
 }
 
 function confirmDeleteItem(order, item) {
+  const refund = item.price * (item.qty || 1)
   $q.dialog({
     title: '刪除餐點',
-    message: `刪除「${item.menuItemName}」並退款 $${item.price * (item.qty || 1)}？`,
+    message: order.isStaff
+      ? `刪除「${item.menuItemName}」（$${refund}）？`
+      : `刪除「${item.menuItemName}」並退款 $${refund}？`,
     cancel: { flat: true, label: '取消' },
-    ok: { color: 'negative', label: '刪除並退款' },
+    ok: { color: 'negative', label: order.isStaff ? '刪除' : '刪除並退款' },
     persistent: true
   }).onOk(async () => {
-    const refund = item.price * (item.qty || 1)
     await orderService.deleteOrderItem(order.id, item.itemId)
-    await mealService.topup(parentIdOf(order.studentId), refund, `退款：${order.restaurantName} - ${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}`)
+    if (!order.isStaff) {
+      await mealService.topup(parentIdOf(order.studentId), refund, `退款：${order.restaurantName} - ${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}`)
+    }
     await refreshOrders()
-    $q.notify({ message: `已退款 $${refund}（${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}）`, color: 'positive', icon: 'savings' })
+    $q.notify({
+      message: order.isStaff
+        ? `已刪除「${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}」`
+        : `已退款 $${refund}（${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}）`,
+      color: 'positive',
+      icon: order.isStaff ? 'delete' : 'savings'
+    })
   })
 }
 
@@ -422,8 +463,8 @@ const todayTopupsByParent = computed(() => {
 // ── 通知文字（以家長為單位，含當日所有孩子訂單 + 今日儲值）──
 function buildParentDayNotification(record) {
   const parentId = parentIdOf(record.studentId)
-  const familyRecords = todayRecords.value.filter(r => parentIdOf(r.studentId) === parentId)
-  const kids = familyRecords.map(rec => ({ name: rec.studentName, total: rec.totalAmount, orders: rec.orders }))
+  const familyRecords = todayRecords.value.filter(r => !r.isStaff && parentIdOf(r.studentId) === parentId)
+  const kids = familyRecords.map(rec => ({ name: rec.displayName, total: rec.totalAmount, orders: rec.orders }))
   const topups = todayTopupsByParent.value[parentId] || []
   return buildExpenseMessage({
     parentName: parentNameMap.value[parentId] ?? '',
@@ -437,23 +478,25 @@ function buildParentDayNotification(record) {
 async function copyOneStudentNotification(record) {
   try {
     await navigator.clipboard.writeText(buildParentDayNotification(record))
-    $q.notify({ message: `${record.studentName} 通知已複製！`, color: 'positive', icon: 'content_copy' })
+    $q.notify({ message: `${record.displayName} 通知已複製！`, color: 'positive', icon: 'content_copy' })
   } catch {
     $q.notify({ message: '複製失敗', color: 'warning' })
   }
 }
 
 async function copyAllNotification() {
+  const studentRecords = todayRecords.value.filter(r => !r.isStaff)
+  const studentTotal = studentRecords.reduce((s, r) => s + r.totalAmount, 0)
   const divider = '─'.repeat(22)
   const lines = [`📢 今日點餐通知 ${todayStr}（${todayWeekday}）`, divider]
 
   const seenParents = new Set()
-  for (const record of todayRecords.value) {
+  for (const record of studentRecords) {
     const pid = parentIdOf(record.studentId)
     if (seenParents.has(pid)) continue
     seenParents.add(pid)
 
-    const familyRecords = todayRecords.value.filter(r => parentIdOf(r.studentId) === pid)
+    const familyRecords = studentRecords.filter(r => parentIdOf(r.studentId) === pid)
     const balance = balances.value[pid] ?? 0
     const warning = balance < 100 ? ' ⚠️' : ''
     const familyTotal = familyRecords.reduce((s, r) => s + r.totalAmount, 0)
@@ -463,20 +506,20 @@ async function copyAllNotification() {
       const allItems = rec.orders.flatMap(o =>
         o.items.map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName)
       ).join('、')
-      lines.push(`${rec.studentName}：${allItems} $${familyTotal}｜餘額 $${balance}${warning}`)
+      lines.push(`${rec.displayName}：${allItems} $${familyTotal}｜餘額 $${balance}${warning}`)
     } else {
       for (const rec of familyRecords) {
         const allItems = rec.orders.flatMap(o =>
           o.items.map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName)
         ).join('、')
-        lines.push(`${rec.studentName}：${allItems} $${rec.totalAmount}`)
+        lines.push(`${rec.displayName}：${allItems} $${rec.totalAmount}`)
       }
       lines.push(`  家長共 $${familyTotal}｜餘額 $${balance}${warning}`)
     }
   }
 
   lines.push(divider)
-  lines.push(`共 ${todayRecords.value.length} 位・總計 $${todayTotal.value}`)
+  lines.push(`共 ${studentRecords.length} 位・總計 $${studentTotal}`)
   try {
     await navigator.clipboard.writeText(lines.join('\n'))
     $q.notify({ message: '全班通知已複製！', color: 'positive', icon: 'content_copy' })
@@ -490,8 +533,8 @@ function flattenRecord(record) {
   return record.orders.flatMap(o =>
     o.items.map(i => ({
       '日期': record.date,
-      '姓名': record.studentName,
-      '年級': `${record.grade}年級`,
+      '姓名': record.displayName,
+      '身分/年級': record.isStaff ? '老師' : `${record.grade}年級`,
       '餐廳': o.restaurantName,
       '餐點': i.menuItemName,
       '數量': i.qty || 1,

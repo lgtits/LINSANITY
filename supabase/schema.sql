@@ -23,6 +23,7 @@ drop table if exists menu_items           cascade;
 drop table if exists restaurants          cascade;
 drop table if exists broadcast_logs       cascade;
 drop table if exists broadcast_templates  cascade;
+drop table if exists staff                cascade;
 drop table if exists students             cascade;
 drop table if exists parents              cascade;
 
@@ -59,6 +60,15 @@ create table students (
 );
 create index students_parent_idx on students (parent_id);
 create index students_active_idx on students (archived, deleted);
+
+-- ─────────────────────── 老師 / 員工 ───────────────────────
+create table staff (
+  id         text primary key default gen_random_uuid()::text,
+  name       text not null,
+  phone      text default '',
+  notes      text default '',
+  created_at timestamptz default now()
+);
 
 -- ─────────────────────── 餐廳 / 菜單 ───────────────────────
 -- 餐廳與餐點被訂單引用，一律軟刪除（deleted 旗標），與 parents/students 同慣例。
@@ -103,12 +113,15 @@ create table orders (
   student_name    text,
   grade           int,
   parent_id       text references parents(id)  on delete set null,
+  staff_id        text references staff(id)    on delete set null,
+  staff_name      text,
   total           numeric(10,2) not null default 0,
   created_at      timestamptz default now()
 );
 create index orders_date_idx    on orders (date);
 create index orders_student_idx on orders (student_id);
 create index orders_parent_idx  on orders (parent_id);
+create index orders_staff_idx   on orders (staff_id);
 
 create table order_items (
   id             text primary key default gen_random_uuid()::text,
@@ -245,7 +258,8 @@ declare
   computed_total numeric := 0;
 begin
   insert into orders (id, batch_id, date, datetime, restaurant_id, restaurant_name,
-                      student_id, student_name, grade, parent_id, total)
+                      student_id, student_name, grade, parent_id,
+                      staff_id, staff_name, total)
   values (
     new_id,
     payload->>'batchId',
@@ -253,10 +267,12 @@ begin
     nullif(payload->>'datetime','')::timestamptz,
     payload->>'restaurantId',
     payload->>'restaurantName',
-    payload->>'studentId',
-    payload->>'studentName',
+    nullif(payload->>'studentId',''),
+    nullif(payload->>'studentName',''),
     nullif(payload->>'grade','')::int,
-    payload->>'parentId',
+    nullif(payload->>'parentId',''),
+    nullif(payload->>'staffId',''),
+    nullif(payload->>'staffName',''),
     0
   );
 
@@ -288,7 +304,7 @@ do $$
 declare t text;
 begin
   foreach t in array array[
-    'parents','students','restaurants','menu_items','orders','order_items',
+    'parents','students','staff','restaurants','menu_items','orders','order_items',
     'meal_transactions','tuition_rates','tuition_enrollments','tuition_attendance',
     'attendance_logs','broadcast_templates','broadcast_logs','line_contacts'
   ]

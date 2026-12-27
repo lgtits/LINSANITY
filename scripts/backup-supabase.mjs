@@ -16,7 +16,7 @@ if (!supabaseUrl) {
 const sb = createClient(supabaseUrl, supabaseKey)
 
 const TABLES = [
-  'parents', 'students', 'restaurants', 'menu_items', 'orders', 'order_items',
+  'parents', 'students', 'staff', 'restaurants', 'menu_items', 'orders', 'order_items',
   'meal_transactions', 'tuition_rates', 'tuition_enrollments', 'tuition_attendance',
   'attendance_logs', 'broadcast_templates', 'broadcast_logs', 'line_contacts',
 ]

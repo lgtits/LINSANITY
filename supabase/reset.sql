@@ -8,5 +8,5 @@ truncate table
   order_items, orders, meal_transactions,
   attendance_logs, tuition_attendance, tuition_enrollments, tuition_rates,
   menu_items, restaurants, broadcast_logs, broadcast_templates,
-  students, parents
+  staff, students, parents
 restart identity cascade;
