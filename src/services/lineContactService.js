@@ -7,11 +7,18 @@ const toApp = r => ({
   pictureUrl: r.picture_url ?? '',
   lastMessage: r.last_message ?? '',
   linkedParentId: r.linked_parent_id ?? null,
+  linkedRestaurantId: r.linked_restaurant_id ?? null,
+})
+
+const normalizeDemo = r => ({
+  ...r,
+  linkedParentId: r.linkedParentId ?? null,
+  linkedRestaurantId: r.linkedRestaurantId ?? null,
 })
 
 export const lineContactService = {
   async getAll() {
-    if (isDemoMode) return api.get('lineContacts')
+    if (isDemoMode) return (await api.get('lineContacts')).map(normalizeDemo)
     const { data, error } = await supabase.from('line_contacts').select('*')
       .order('updated_at', { ascending: false })
     if (error) throw error
@@ -42,6 +49,32 @@ export const lineContactService = {
       return
     }
     const { error } = await supabase.from('line_contacts').update({ linked_parent_id: null }).eq('user_id', userId)
+    if (error) throw error
+  },
+
+  // 綁定：把聯絡人連到餐廳（一間餐廳只綁一個 userId，先清掉舊的）
+  async linkRestaurant(userId, restaurantId) {
+    if (isDemoMode) {
+      await api.mutate('lineContacts', rows => {
+        for (const c of rows) if (c.linkedRestaurantId === restaurantId) c.linkedRestaurantId = null
+        const c = rows.find(x => x.userId === userId)
+        if (c) c.linkedRestaurantId = restaurantId
+      })
+      return
+    }
+    await supabase.from('line_contacts').update({ linked_restaurant_id: null }).eq('linked_restaurant_id', restaurantId)
+    const { error } = await supabase.from('line_contacts').update({ linked_restaurant_id: restaurantId }).eq('user_id', userId)
+    if (error) throw error
+  },
+
+  async unlinkRestaurant(restaurantId) {
+    if (isDemoMode) {
+      await api.mutate('lineContacts', rows => {
+        for (const c of rows) if (c.linkedRestaurantId === restaurantId) c.linkedRestaurantId = null
+      })
+      return
+    }
+    const { error } = await supabase.from('line_contacts').update({ linked_restaurant_id: null }).eq('linked_restaurant_id', restaurantId)
     if (error) throw error
   },
 }

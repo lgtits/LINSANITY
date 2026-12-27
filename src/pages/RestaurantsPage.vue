@@ -10,12 +10,34 @@
     <q-tab-panels v-model="tab" animated>
       <q-tab-panel name="restaurants" class="q-pa-none">
 
-        <div class="row items-center justify-between q-mb-md">
-          <div class="text-subtitle1 text-weight-bold">餐廳列表</div>
-          <div class="row items-center q-gutter-sm">
-            <q-btn-toggle v-model="showDeleted" :options="viewOptions" toggle-color="primary" flat dense no-caps />
-            <q-btn v-if="!showDeleted" color="primary" icon="add" label="新增餐廳" @click="openAddRestaurant" />
+        <div class="row items-center justify-between q-gutter-y-sm q-mb-md">
+          <div class="view-segment">
+            <button
+              type="button"
+              :class="['view-segment-btn', { 'view-segment-btn--active': !showDeleted }]"
+              @click="showDeleted = false"
+            >
+              <span>使用中</span>
+              <span class="view-segment-count">{{ restaurants.length }}</span>
+            </button>
+            <button
+              type="button"
+              :class="['view-segment-btn', { 'view-segment-btn--deleted': showDeleted }]"
+              @click="showDeleted = true"
+            >
+              <q-icon name="delete_outline" size="15px" />
+              <span>已刪除</span>
+              <span v-if="deletedRestaurants.length" class="view-segment-count">{{ deletedRestaurants.length }}</span>
+            </button>
           </div>
+          <q-btn v-if="!showDeleted" color="primary" icon="add" label="新增餐廳" @click="openAddRestaurant" />
+        </div>
+
+        <div v-if="showDeleted" class="bg-warning-hint rounded-borders q-px-md q-py-xs q-mb-md row items-center">
+          <q-icon name="info" color="orange-8" size="16px" class="q-mr-xs" />
+          <span class="text-caption">目前檢視已刪除的餐廳，可點選「復原」或「永久刪除」</span>
+          <q-space />
+          <q-btn flat dense no-caps size="sm" color="primary" label="返回使用中" @click="showDeleted = false" />
         </div>
 
         <!-- 手機：卡片 -->
@@ -33,6 +55,9 @@
                 <div class="row items-center q-gutter-xs">
                   <span class="text-subtitle1 text-weight-bold">{{ r.name }}</span>
                   <q-badge :color="r.active ? 'positive' : 'grey'">{{ r.active ? '啟用' : '停用' }}</q-badge>
+                  <q-badge v-if="r.lineUserId" color="positive" outline>
+                    <q-icon name="link" size="12px" class="q-mr-xs" />{{ contactMap[r.lineUserId] || '已綁 LINE' }}
+                  </q-badge>
                 </div>
                 <div class="text-caption text-grey-7">{{ r.phone }}</div>
                 <div class="text-caption text-grey-6">{{ r.address }}</div>
@@ -69,6 +94,17 @@
           bordered
           :rows-per-page-options="[20, 50, 0]" rows-per-page-label="每頁筆數"
         >
+          <template #body-cell-line="props">
+            <q-td :props="props">
+              <template v-if="props.row.lineUserId">
+                <q-badge color="positive" label="已綁" class="q-mr-xs" />
+                <span v-if="contactMap[props.row.lineUserId]" class="text-grey-8">
+                  {{ contactMap[props.row.lineUserId] }}
+                </span>
+              </template>
+              <q-badge v-else color="grey-4" text-color="grey-8" label="未綁" />
+            </q-td>
+          </template>
           <template #body-cell-active="props">
             <q-td :props="props">
               <q-badge :color="props.row.active ? 'positive' : 'grey'">
@@ -106,12 +142,34 @@
       <!-- ===== 餐點 tab ===== -->
       <q-tab-panel name="menu" class="q-pa-none">
 
-        <div class="row items-center justify-between q-mb-md">
-          <div class="text-subtitle1 text-weight-bold">餐點列表</div>
-          <div class="row items-center q-gutter-sm">
-            <q-btn-toggle v-model="showDeleted" :options="viewOptions" toggle-color="primary" flat dense no-caps />
-            <q-btn v-if="!showDeleted" color="primary" icon="add" label="新增餐點" @click="openAddMenu" />
+        <div class="row items-center justify-between q-gutter-y-sm q-mb-md">
+          <div class="view-segment">
+            <button
+              type="button"
+              :class="['view-segment-btn', { 'view-segment-btn--active': !showDeleted }]"
+              @click="showDeleted = false"
+            >
+              <span>使用中</span>
+              <span class="view-segment-count">{{ menuItems.length }}</span>
+            </button>
+            <button
+              type="button"
+              :class="['view-segment-btn', { 'view-segment-btn--deleted': showDeleted }]"
+              @click="showDeleted = true"
+            >
+              <q-icon name="delete_outline" size="15px" />
+              <span>已刪除</span>
+              <span v-if="deletedMenuItems.length" class="view-segment-count">{{ deletedMenuItems.length }}</span>
+            </button>
           </div>
+          <q-btn v-if="!showDeleted" color="primary" icon="add" label="新增餐點" @click="openAddMenu" />
+        </div>
+
+        <div v-if="showDeleted" class="bg-warning-hint rounded-borders q-px-md q-py-xs q-mb-md row items-center">
+          <q-icon name="info" color="orange-8" size="16px" class="q-mr-xs" />
+          <span class="text-caption">目前檢視已刪除的餐點，可點選「復原」或「永久刪除」</span>
+          <q-space />
+          <q-btn flat dense no-caps size="sm" color="primary" label="返回使用中" @click="showDeleted = false" />
         </div>
 
         <!-- 餐廳篩選 -->
@@ -227,6 +285,43 @@
             <q-input v-model="rForm.name" label="餐廳名稱 *" outlined dense :rules="[v => !!v || '必填']" />
             <q-input v-model="rForm.phone" label="電話" outlined dense />
             <q-input v-model="rForm.address" label="地址" outlined dense />
+            <q-select
+              v-model="rForm.lineUserId"
+              :options="filteredContactOptions"
+              label="綁定 LINE 好友"
+              outlined dense clearable
+              emit-value map-options
+              use-input fill-input hide-selected input-debounce="0"
+              :disable="!contacts.length && !rForm.lineUserId"
+              :hint="contacts.length ? '可輸入 LINE 名稱或訊息搜尋' : '尚無 LINE 好友（需先加入官方帳號好友才能選）'"
+              @filter="filterContacts"
+              @clear="rForm.lineUserId = ''"
+            >
+              <template #option="scope">
+                <q-item v-bind="scope.itemProps">
+                  <q-item-section avatar>
+                    <q-avatar size="28px">
+                      <img
+                        v-if="scope.opt.pictureUrl && !brokenAvatars.has(scope.opt.pictureUrl)"
+                        :src="scope.opt.pictureUrl"
+                        referrerpolicy="no-referrer"
+                        @error="brokenAvatars.add(scope.opt.pictureUrl)"
+                      >
+                      <q-icon v-else name="person" color="grey-5" />
+                    </q-avatar>
+                  </q-item-section>
+                  <q-item-section>
+                    <q-item-label>{{ scope.opt.displayName }}</q-item-label>
+                    <q-item-label v-if="scope.opt.caption" caption>{{ scope.opt.caption }}</q-item-label>
+                  </q-item-section>
+                </q-item>
+              </template>
+              <template #no-option>
+                <q-item>
+                  <q-item-section class="text-grey">找不到符合的 LINE 好友</q-item-section>
+                </q-item>
+              </template>
+            </q-select>
             <div class="row justify-end q-mt-md q-gutter-sm">
               <q-btn flat label="取消" v-close-popup />
               <q-btn type="submit" color="primary" :label="isEdit ? '更新' : '新增'" />
@@ -271,9 +366,11 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { restaurantService } from '../services/restaurantService'
+import { lineContactService } from '../services/lineContactService'
+import { parentService } from '../services/parentService'
 
 const $q = useQuasar()
 
@@ -283,23 +380,26 @@ const restaurants = ref([])
 const menuItems = ref([])
 const deletedRestaurants = ref([])
 const deletedMenuItems = ref([])
+const contacts = ref([])
+const parents = ref([])
 const showDeleted = ref(false)
 const filterRestaurant = ref(null)
 const isEdit = ref(false)
 const showRestaurantDialog = ref(false)
 const showMenuDialog = ref(false)
 
-const emptyR = () => ({ name: '', phone: '', address: '' })
+const emptyR = () => ({ name: '', phone: '', address: '', lineUserId: '' })
 const emptyM = () => ({ restaurantId: '', name: '', price: 0, defaultQty: 1 })
 const rForm = ref(emptyR())
 const mForm = ref(emptyM())
 
 const rColumns = [
-  { name: 'name',    label: '名稱', field: 'name',    align: 'left', sortable: true },
-  { name: 'phone',   label: '電話', field: 'phone',   align: 'left' },
-  { name: 'address', label: '地址', field: 'address', align: 'left' },
-  { name: 'active',  label: '狀態', field: 'active',  align: 'center' },
-  { name: 'actions', label: '操作', field: 'actions', align: 'center' }
+  { name: 'name',    label: '名稱', field: 'name',       align: 'left', sortable: true },
+  { name: 'phone',   label: '電話', field: 'phone',      align: 'left' },
+  { name: 'address', label: '地址', field: 'address',    align: 'left' },
+  { name: 'line',    label: 'LINE', field: 'lineUserId', align: 'left' },
+  { name: 'active',  label: '狀態', field: 'active',     align: 'center' },
+  { name: 'actions', label: '操作', field: 'actions',    align: 'center' }
 ]
 
 const mColumns = [
@@ -309,11 +409,6 @@ const mColumns = [
   { name: 'defaultQty',   label: '預設數量', field: 'defaultQty', align: 'center' },
   { name: 'available',    label: '狀態',   field: 'available',    align: 'center' },
   { name: 'actions',      label: '操作',   field: 'actions',      align: 'center' }
-]
-
-const viewOptions = [
-  { label: '使用中', value: false },
-  { label: '已刪除', value: true }
 ]
 
 // 下拉選單一律只給未刪除的餐廳，避免把餐點指派到已刪除的餐廳
@@ -341,17 +436,76 @@ function restaurantName(id) {
   return all.find(r => r.id === id)?.name || '-'
 }
 
+const contactMap = computed(() =>
+  Object.fromEntries(contacts.value.map(c => [c.userId, c.displayName || '']))
+)
+
+const contactFilter = ref('')
+const brokenAvatars = reactive(new Set())
+
+const contactOptions = computed(() => {
+  const restaurantMap = Object.fromEntries(restaurants.value.map(r => [r.id, r.name]))
+  const parentMap = Object.fromEntries(parents.value.map(p => [p.id, p.name]))
+  const list = contacts.value.map(c => {
+    const isSelf = c.linkedRestaurantId && c.linkedRestaurantId === rForm.value.id
+    const tags = []
+    if (!isSelf && c.linkedRestaurantId && restaurantMap[c.linkedRestaurantId]) {
+      tags.push(`已綁餐廳：${restaurantMap[c.linkedRestaurantId]}`)
+    }
+    if (c.linkedParentId && parentMap[c.linkedParentId]) {
+      tags.push(`已綁家長：${parentMap[c.linkedParentId]}`)
+    }
+    const displayName = c.displayName || '(未命名)'
+    const caption = [...tags, c.lastMessage].filter(Boolean).join(' ・ ')
+    return {
+      label: displayName,
+      displayName,
+      pictureUrl: c.pictureUrl || '',
+      caption,
+      searchText: `${displayName} ${caption}`.toLowerCase(),
+      value: c.userId
+    }
+  })
+  if (rForm.value.lineUserId && !list.some(o => o.value === rForm.value.lineUserId)) {
+    list.unshift({
+      label: rForm.value.lineUserId,
+      displayName: rForm.value.lineUserId,
+      pictureUrl: '',
+      caption: '目前綁定（不在好友列表中）',
+      searchText: rForm.value.lineUserId.toLowerCase(),
+      value: rForm.value.lineUserId
+    })
+  }
+  return list
+})
+
+const filteredContactOptions = computed(() => {
+  const q = contactFilter.value.trim().toLowerCase()
+  if (!q) return contactOptions.value
+  return contactOptions.value.filter(o => o.searchText.includes(q))
+})
+
+function filterContacts(val, update) {
+  update(() => {
+    contactFilter.value = val || ''
+  })
+}
+
 async function reload() {
-  const [live, liveMenu, gone, goneMenu] = await Promise.all([
+  const [live, liveMenu, gone, goneMenu, lineList, parentList] = await Promise.all([
     restaurantService.getAll(),
     restaurantService.getMenuItems(),
     restaurantService.getDeletedRestaurants(),
-    restaurantService.getDeletedMenuItems()
+    restaurantService.getDeletedMenuItems(),
+    lineContactService.getAll().catch(() => []),
+    parentService.getAll().catch(() => [])
   ])
   restaurants.value = live
   menuItems.value = liveMenu
   deletedRestaurants.value = gone
   deletedMenuItems.value = goneMenu
+  contacts.value = lineList
+  parents.value = parentList
 }
 
 onMounted(async () => {
@@ -382,7 +536,7 @@ function openAddMenuForRestaurant(r) {
 
 function openEditRestaurant(r) {
   isEdit.value = true
-  rForm.value = { ...r }
+  rForm.value = { ...r, lineUserId: r.lineUserId || '' }
   showRestaurantDialog.value = true
 }
 
@@ -393,16 +547,34 @@ function openEditMenu(m) {
 }
 
 async function saveRestaurant() {
+  const lineUserId = (rForm.value.lineUserId || '').trim()
+  const payload = {
+    name: rForm.value.name,
+    phone: rForm.value.phone,
+    address: rForm.value.address,
+    lineUserId
+  }
+  let rid = rForm.value.id
   if (isEdit.value) {
-    const updated = await restaurantService.updateRestaurant(rForm.value.id, rForm.value)
+    const updated = await restaurantService.updateRestaurant(rid, payload)
     const idx = restaurants.value.findIndex(r => r.id === updated.id)
     if (idx !== -1) restaurants.value[idx] = updated
     $q.notify({ message: '餐廳已更新', color: 'positive', icon: 'check' })
   } else {
-    const created = await restaurantService.createRestaurant(rForm.value)
+    const created = await restaurantService.createRestaurant(payload)
+    rid = created.id
     restaurants.value.push(created)
     $q.notify({ message: '餐廳已新增', color: 'positive', icon: 'check' })
   }
+
+  // 同步 LINE 聯絡人綁定
+  if (lineUserId && contacts.value.some(c => c.userId === lineUserId)) {
+    await lineContactService.linkRestaurant(lineUserId, rid)
+  } else if (isEdit.value) {
+    await lineContactService.unlinkRestaurant(rid)
+  }
+  contacts.value = await lineContactService.getAll().catch(() => contacts.value)
+
   showRestaurantDialog.value = false
 }
 
@@ -501,3 +673,88 @@ function confirmPurgeMenu(m) {
   })
 }
 </script>
+
+<style scoped>
+.view-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background-color: #eef0f3;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+}
+
+.view-segment-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 12px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #61656b;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.view-segment-btn:not(.view-segment-btn--active):not(.view-segment-btn--deleted):hover {
+  color: #212121;
+}
+
+.view-segment-btn--active {
+  background-color: #ffffff;
+  color: var(--q-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.view-segment-btn--deleted {
+  background-color: #ffffff;
+  color: var(--q-negative);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+}
+
+.view-segment-count {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background-color: rgba(0, 0, 0, 0.07);
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.view-segment-btn--active .view-segment-count {
+  background-color: color-mix(in srgb, var(--q-primary) 13%, transparent);
+}
+
+.view-segment-btn--deleted .view-segment-count {
+  background-color: color-mix(in srgb, var(--q-negative) 13%, transparent);
+}
+</style>
+
+<style>
+body.body--dark .view-segment {
+  background-color: #303132;
+  border-color: rgba(255, 255, 255, 0.08);
+}
+body.body--dark .view-segment-btn {
+  color: #9a9da1;
+}
+body.body--dark .view-segment-btn:not(.view-segment-btn--active):not(.view-segment-btn--deleted):hover {
+  color: #e4e6eb;
+}
+body.body--dark .view-segment-btn--active,
+body.body--dark .view-segment-btn--deleted {
+  background-color: #242526;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+body.body--dark .view-segment-count {
+  background-color: rgba(255, 255, 255, 0.1);
+}
+</style>

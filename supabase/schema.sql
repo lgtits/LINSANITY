@@ -74,13 +74,14 @@ create table staff (
 -- 餐廳與餐點被訂單引用，一律軟刪除（deleted 旗標），與 parents/students 同慣例。
 -- 真刪除只發生在「永久刪除」，此時訂單靠快照欄位保留歷史（FK 為 set null）。
 create table restaurants (
-  id         text primary key default gen_random_uuid()::text,
-  name       text not null,
-  phone      text,
-  address    text,
-  active     boolean not null default true,
-  deleted    boolean not null default false,
-  created_at timestamptz default now()
+  id           text primary key default gen_random_uuid()::text,
+  name         text not null,
+  phone        text,
+  address      text,
+  line_user_id text default '',
+  active       boolean not null default true,
+  deleted      boolean not null default false,
+  created_at   timestamptz default now()
 );
 create index restaurants_active_idx on restaurants (active, deleted);
 
@@ -229,15 +230,17 @@ create table broadcast_logs (
 -- webhook 收到「加好友／傳訊」時記下對方 userId + 暱稱；後台再綁定到家長。
 -- 綁定 = 設 linked_parent_id 並把該 userId 寫進 parents.line_user_id（發送用）。
 create table line_contacts (
-  user_id          text primary key,          -- LINE userId（U + 32 hex）
-  display_name     text default '',
-  picture_url      text default '',
-  last_message     text,
-  linked_parent_id text references parents(id) on delete set null,
-  created_at       timestamptz default now(),
-  updated_at       timestamptz default now()
+  user_id              text primary key,          -- LINE userId（U + 32 hex）
+  display_name         text default '',
+  picture_url          text default '',
+  last_message         text,
+  linked_parent_id     text references parents(id) on delete set null,
+  linked_restaurant_id text references restaurants(id) on delete set null,
+  created_at           timestamptz default now(),
+  updated_at           timestamptz default now()
 );
-create index line_contacts_linked_idx on line_contacts (linked_parent_id);
+create index line_contacts_linked_idx     on line_contacts (linked_parent_id);
+create index line_contacts_restaurant_idx on line_contacts (linked_restaurant_id);
 
 -- ════════════════════════════════════════════════════════════════
 --  save_order RPC：一次寫入 orders + order_items 並算 total

@@ -179,7 +179,10 @@
                   <q-badge v-if="c.parentName" color="positive" style="font-size:12px">
                     <q-icon name="link" size="12px" class="q-mr-xs" />{{ c.parentName }}
                   </q-badge>
-                  <q-badge v-else color="grey-3" text-color="grey-8" style="font-size:12px">未綁定家長</q-badge>
+                  <q-badge v-if="c.restaurantName" color="teal" :class="c.parentName ? 'q-ml-xs' : ''" style="font-size:12px">
+                    <q-icon name="store" size="12px" class="q-mr-xs" />{{ c.restaurantName }}
+                  </q-badge>
+                  <q-badge v-if="!c.parentName && !c.restaurantName" color="grey-3" text-color="grey-8" style="font-size:12px">未綁定</q-badge>
                 </div>
                 <q-btn v-if="c.linkedParentId" flat round dense icon="link_off" color="grey-6" size="sm" @click="confirmUnlink(c)">
                   <q-tooltip>解除綁定</q-tooltip>
@@ -218,9 +221,15 @@
           </template>
           <template #body-cell-parentName="props">
             <q-td :props="props">
-              <q-badge v-if="props.row.parentName" color="positive" label="已綁" class="q-mr-xs" />
-              <span v-if="props.row.parentName" class="text-grey-8">{{ props.row.parentName }}</span>
-              <span v-else class="text-grey-4">未綁定</span>
+              <template v-if="props.row.parentName">
+                <q-badge color="positive" label="家長" class="q-mr-xs" />
+                <span class="text-grey-8">{{ props.row.parentName }}</span>
+              </template>
+              <template v-if="props.row.restaurantName">
+                <q-badge color="teal" label="餐廳" :class="props.row.parentName ? 'q-ml-sm q-mr-xs' : 'q-mr-xs'" />
+                <span class="text-grey-8">{{ props.row.restaurantName }}</span>
+              </template>
+              <span v-if="!props.row.parentName && !props.row.restaurantName" class="text-grey-4">未綁定</span>
             </q-td>
           </template>
           <template #body-cell-students="props">
@@ -463,12 +472,14 @@ import { parentService } from '../services/parentService'
 import { studentService } from '../services/studentService'
 import { mealService } from '../services/mealService'
 import { lineContactService } from '../services/lineContactService'
+import { restaurantService } from '../services/restaurantService'
 
 const $q = useQuasar()
 const loading = ref(true)
 
 const parents = ref([])
 const students = ref([])
+const restaurants = ref([])
 const balances = ref({})
 const allTransactions = ref([])
 const contacts = ref([])
@@ -490,7 +501,7 @@ const columns = [
 const lineColumns = [
   { name: 'avatar',      label: '',        field: 'pictureUrl',  align: 'center' },
   { name: 'displayName', label: 'LINE 名稱', field: 'displayName', align: 'left', sortable: true },
-  { name: 'parentName',  label: '綁定家長', field: 'parentName',  align: 'left' },
+  { name: 'parentName',  label: '綁定對象', field: 'parentName',  align: 'left' },
   { name: 'students',    label: '學生',     field: 'students',    align: 'left' },
   { name: 'lastMessage', label: '最後訊息', field: 'lastMessage', align: 'left' },
   { name: 'actions',     label: '操作',     field: 'actions',     align: 'center' },
@@ -528,24 +539,30 @@ const filtered = computed(() => {
 })
 
 async function loadAll() {
-  ;[parents.value, students.value, balances.value, allTransactions.value, contacts.value] = await Promise.all([
+  ;[parents.value, students.value, balances.value, allTransactions.value, contacts.value, restaurants.value] = await Promise.all([
     parentService.getAll(),
     studentService.getAll(),
     mealService.getAllBalances(),
     mealService.getAllTransactions(),
     lineContactService.getAll().catch(() => []),
+    restaurantService.getAll().catch(() => []),
   ])
 }
 
-const unlinkedContacts = computed(() => contacts.value.filter(c => !c.linkedParentId))
+const unlinkedContacts = computed(() =>
+  contacts.value.filter(c => !c.linkedParentId && !c.linkedRestaurantId)
+)
 
-// 編輯時可選的 LINE 聯絡人：全部列出，已綁其他家長的標注
+// 編輯時可選的 LINE 聯絡人：全部列出，已綁其他家長或餐廳的標注
 const contactOptions = computed(() => {
   const parentMap = Object.fromEntries(parents.value.map(p => [p.id, p.name]))
+  const restaurantMap = Object.fromEntries(restaurants.value.map(r => [r.id, r.name]))
   return contacts.value.map(c => {
     const isSelf = c.linkedParentId === form.value.id
-    const otherName = !isSelf && c.linkedParentId ? parentMap[c.linkedParentId] : null
-    const suffix = otherName ? ` (已綁：${otherName})` : ''
+    const tags = []
+    if (!isSelf && c.linkedParentId && parentMap[c.linkedParentId]) tags.push(`已綁：${parentMap[c.linkedParentId]}`)
+    if (c.linkedRestaurantId && restaurantMap[c.linkedRestaurantId]) tags.push(`餐廳：${restaurantMap[c.linkedRestaurantId]}`)
+    const suffix = tags.length ? ` (${tags.join('、')})` : ''
     return { label: `${c.displayName || '(未命名)'}${suffix} ・ ${c.userId.slice(0, 12)}…`, value: c.userId }
   })
 })
@@ -572,16 +589,18 @@ function onPickSecondaryContact(userId) {
 // ── LINE 好友 tab ──
 const lineUserRows = computed(() => {
   const parentMap = Object.fromEntries(parents.value.map(p => [p.id, p.name]))
+  const restaurantMap = Object.fromEntries(restaurants.value.map(r => [r.id, r.name]))
   return contacts.value.map(c => ({
     ...c,
     parentName: c.linkedParentId ? (parentMap[c.linkedParentId] || null) : null,
+    restaurantName: c.linkedRestaurantId ? (restaurantMap[c.linkedRestaurantId] || null) : null,
     students: c.linkedParentId ? (studentsByParent.value[c.linkedParentId] || []) : [],
   }))
 })
 
 const lineStatusFilter = ref('all')
-const linkedCount = computed(() => lineUserRows.value.filter(c => c.linkedParentId).length)
-const unlinkedCount = computed(() => lineUserRows.value.filter(c => !c.linkedParentId).length)
+const linkedCount = computed(() => lineUserRows.value.filter(c => c.linkedParentId || c.linkedRestaurantId).length)
+const unlinkedCount = computed(() => lineUserRows.value.filter(c => !c.linkedParentId && !c.linkedRestaurantId).length)
 const lineStatusOptions = computed(() => [
   { label: `全部 (${lineUserRows.value.length})`, value: 'all' },
   { label: `已綁定 (${linkedCount.value})`, value: 'linked' },
@@ -591,12 +610,13 @@ const lineStatusOptions = computed(() => [
 const lineFiltered = computed(() => {
   const q = lineSearch.value?.trim().toLowerCase()
   let list = lineUserRows.value
-  if (lineStatusFilter.value === 'linked') list = list.filter(c => c.linkedParentId)
-  else if (lineStatusFilter.value === 'unlinked') list = list.filter(c => !c.linkedParentId)
+  if (lineStatusFilter.value === 'linked') list = list.filter(c => c.linkedParentId || c.linkedRestaurantId)
+  else if (lineStatusFilter.value === 'unlinked') list = list.filter(c => !c.linkedParentId && !c.linkedRestaurantId)
   if (q) {
     list = list.filter(c =>
       (c.displayName || '').toLowerCase().includes(q) ||
       (c.parentName || '').toLowerCase().includes(q) ||
+      (c.restaurantName || '').toLowerCase().includes(q) ||
       c.students.some(s => s.name.toLowerCase().includes(q))
     )
   }

@@ -2,7 +2,27 @@ import { api } from '../lib/api'
 import { supabase, isDemoMode } from '../lib/supabase'
 
 // 餐廳/餐點被訂單引用，刪除一律走軟刪除（deleted 旗標），與 parents/students 同慣例。
-// 餐廳欄位與前端同名（name/phone/address/active/deleted），不需轉換
+const restaurantToApp = r => ({
+  id: r.id,
+  name: r.name,
+  phone: r.phone ?? '',
+  address: r.address ?? '',
+  lineUserId: r.line_user_id ?? r.lineUserId ?? '',
+  active: r.active,
+  deleted: r.deleted ?? false
+})
+
+const restaurantToDb = d => {
+  const out = {}
+  if (d.name !== undefined) out.name = d.name
+  if (d.phone !== undefined) out.phone = d.phone
+  if (d.address !== undefined) out.address = d.address
+  if (d.lineUserId !== undefined) out.line_user_id = d.lineUserId || ''
+  if (d.active !== undefined) out.active = d.active
+  if (d.deleted !== undefined) out.deleted = d.deleted
+  return out
+}
+
 const menuToApp = m => ({
   id: m.id,
   restaurantId: m.restaurant_id,
@@ -34,50 +54,50 @@ export const restaurantService = {
   async getAll() {
     if (isDemoMode) {
       const all = await api.get('restaurants')
-      return all.filter(r => !r.deleted)
+      return all.filter(r => !r.deleted).map(restaurantToApp)
     }
     const { data, error } = await supabase.from('restaurants').select('*')
       .eq('deleted', false).order('name')
     if (error) throw error
-    return data
+    return data.map(restaurantToApp)
   },
 
   async getActive() {
     if (isDemoMode) {
       const all = await api.get('restaurants')
-      return all.filter(r => r.active && !r.deleted)
+      return all.filter(r => r.active && !r.deleted).map(restaurantToApp)
     }
     const { data, error } = await supabase.from('restaurants').select('*')
       .eq('active', true).eq('deleted', false).order('name')
     if (error) throw error
-    return data
+    return data.map(restaurantToApp)
   },
 
   async getDeletedRestaurants() {
     if (isDemoMode) {
       const all = await api.get('restaurants')
-      return all.filter(r => r.deleted)
+      return all.filter(r => r.deleted).map(restaurantToApp)
     }
     const { data, error } = await supabase.from('restaurants').select('*')
       .eq('deleted', true).order('name')
     if (error) throw error
-    return data
+    return data.map(restaurantToApp)
   },
 
   async createRestaurant(data) {
-    if (isDemoMode) return api.post('restaurants', { ...data, active: true, deleted: false })
+    if (isDemoMode) return restaurantToApp(await api.post('restaurants', { ...data, lineUserId: data.lineUserId || '', active: true, deleted: false }))
     const { data: result, error } = await supabase.from('restaurants')
-      .insert({ ...data, active: true }).select().single()
+      .insert({ ...restaurantToDb(data), active: true }).select().single()
     if (error) throw error
-    return result
+    return restaurantToApp(result)
   },
 
   async updateRestaurant(id, data) {
-    if (isDemoMode) return api.put('restaurants', id, data)
+    if (isDemoMode) return restaurantToApp(await api.put('restaurants', id, data))
     const { data: result, error } = await supabase.from('restaurants')
-      .update(data).eq('id', id).select().single()
+      .update(restaurantToDb(data)).eq('id', id).select().single()
     if (error) throw error
-    return result
+    return restaurantToApp(result)
   },
 
   // 軟刪除餐廳。旗下餐點不動旗標，靠 getMenuItems 的餐廳條件一併隱藏，
