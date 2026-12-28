@@ -311,6 +311,7 @@ const tuitionNavItems = [
 
 const broadcastNavItems = [
   { to: '/broadcast', icon: 'send', label: '發送訊息' },
+  { to: '/broadcast/friends', icon: 'chat', label: 'LINE 好友' },
   { to: '/broadcast/history', icon: 'history', label: '訊息記錄' },
   { to: '/broadcast/templates', icon: 'description', label: '訊息模板' },
 ]
@@ -331,6 +332,7 @@ const allTitles = {
   '/tuition/rates': '費率管理',
   '/tuition/attendance': '簽到記錄',
   '/broadcast': '發送訊息',
+  '/broadcast/friends': 'LINE 好友',
   '/broadcast/history': '訊息記錄',
   '/broadcast/templates': '訊息模板',
 }

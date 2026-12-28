@@ -2,396 +2,620 @@
   <q-page padding>
     <q-inner-loading :showing="loading" label="載入中..." />
 
-    <!-- 標題列 -->
-    <div class="row items-center q-mb-md">
-      <div class="text-h6 text-weight-bold">學生管理</div>
-      <q-space />
-      <q-btn outline icon="person_add" color="primary" label="新增學生"
-        style="font-size:12px" @click="openAdd" />
-    </div>
+    <!-- ══ 第一列：柔和工具列卡片 ══ -->
+    <div class="page-toolbar q-mb-md">
+      <div class="toolbar-left">
+        <span class="toolbar-title">學生管理</span>
+        <span class="status-pill">
+          <span class="status-dot" />
+          共 {{ students.length }} 位
+        </span>
+      </div>
 
-    <!-- 篩選列 -->
-    <div class="row q-col-gutter-sm q-mb-md">
-      <div class="col-12 col-sm-5">
-        <q-input v-model="search" placeholder="搜尋姓名..." outlined dense clearable>
-          <template #prepend><q-icon name="search" /></template>
-        </q-input>
-      </div>
-      <div class="col-12 col-sm-4">
-        <q-select
-          v-model="selectedGrade"
-          :options="gradeFilterOptions"
-          label="年級篩選"
-          outlined
-          dense
-          emit-value
-          map-options
-          clearable
-        />
-      </div>
-      <div class="col-12 col-sm-3 row justify-end items-center q-gutter-xs">
-        <span class="text-body2 text-grey-7">共 {{ filtered.length }} 位</span>
+      <div class="toolbar-actions">
         <q-btn
-          outline
-          dense
-          icon="file_download"
-          color="positive"
-          label="匯出 Excel"
-          style="font-size: 12px"
-          @click="exportStudents"
+          unelevated
+          no-caps
+          color="primary"
+          icon="person_add"
+          label="新增學生"
+          class="toolbar-btn-primary"
+          @click="openAdd"
         />
+        <q-btn
+          unelevated
+          no-caps
+          icon="file_download"
+          label="匯出"
+          class="toolbar-btn-secondary"
+          :disable="!filtered.length"
+          @click="exportStudents"
+        >
+          <q-tooltip>匯出學生列表為 Excel</q-tooltip>
+        </q-btn>
       </div>
     </div>
 
-    <!-- 手機：卡片清單 -->
-    <template v-if="$q.screen.lt.md">
-      <q-card v-for="s in filtered" :key="s.id" class="q-mb-sm" flat bordered>
-        <q-card-section class="q-py-sm q-px-md">
-          <div class="row items-center no-wrap q-mb-xs">
-            <div class="col">
+    <!-- ══ 第二列：精簡膠囊篩選列 ══ -->
+    <div v-if="students.length" class="students-filterbar q-mb-sm">
+      <div class="filter-controls">
+        <!-- 搜尋姓名 -->
+        <div class="filter-search-box" :class="{ 'is-filled': !!search }">
+          <q-icon name="search" size="16px" class="filter-search-icon" />
+          <input
+            v-model="search"
+            type="text"
+            placeholder="搜尋姓名..."
+            class="filter-search-input"
+          />
+          <q-icon
+            v-if="search"
+            name="close"
+            size="14px"
+            class="filter-clear-icon"
+            @click="search = ''"
+          />
+        </div>
+
+        <!-- 年級篩選膠囊 -->
+        <button
+          type="button"
+          class="filter-pill"
+          :class="{ 'is-active': selectedGrade !== null }"
+        >
+          <q-icon name="school" size="14px" class="filter-pill-icon" />
+          <span>{{ selectedGrade !== null ? `${selectedGrade}年級` : '年級' }}</span>
+          <q-icon
+            v-if="selectedGrade !== null"
+            name="close"
+            size="13px"
+            class="filter-pill-clear"
+            @click.stop="selectedGrade = null"
+          />
+          <q-icon v-else name="expand_more" size="15px" class="filter-pill-arrow" />
+          <q-menu auto-close>
+            <q-list dense style="min-width: 118px">
+              <q-item
+                v-for="opt in gradeFilterOptions"
+                :key="String(opt.value)"
+                clickable
+                :active="selectedGrade === opt.value"
+                @click="selectedGrade = opt.value"
+              >
+                <q-item-section>{{ opt.label }}</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </button>
+
+        <!-- 一鍵清除篩選 -->
+        <button
+          v-if="hasActiveFilter"
+          type="button"
+          class="filter-reset-btn"
+          @click="resetFilters"
+        >
+          清除篩選
+        </button>
+      </div>
+
+      <span class="filter-count">
+        {{ hasActiveFilter ? `符合 ${filtered.length} / ${students.length} 位` : `共 ${filtered.length} 位` }}
+      </span>
+    </div>
+
+    <!-- 空狀態 -->
+    <div v-if="!loading && !filtered.length" class="empty-state-box">
+      <q-icon name="people_outline" size="52px" class="q-mb-sm text-grey-5" />
+      <div class="text-subtitle1 text-grey-7">
+        {{ students.length ? '沒有符合條件的學生' : '尚無學生資料，點擊右上角「新增學生」' }}
+      </div>
+    </div>
+
+    <!-- 手機：圓角卡片清單 -->
+    <template v-else-if="$q.screen.lt.md">
+      <div v-for="s in filtered" :key="s.id" class="student-mobile-card q-mb-sm">
+        <div class="row items-start no-wrap q-mb-xs">
+          <div class="col">
+            <div class="row items-center no-wrap q-gutter-xs">
               <span class="text-subtitle2 text-weight-bold">{{ s.name }}</span>
-              <q-badge color="grey-4" text-color="grey-8" class="q-ml-sm" style="font-size: 12px">
-                {{ gradeText(s.grade) }}
-              </q-badge>
-            </div>
-            <div class="col-auto row q-gutter-xs">
-              <q-btn flat round dense icon="edit" color="primary" size="sm" @click="openEdit(s)" />
-              <q-btn flat round dense icon="archive" color="grey-6" size="sm" @click="confirmArchive(s)">
-                <q-tooltip>封存學生</q-tooltip>
-              </q-btn>
+              <span class="grade-tag">{{ gradeText(s.grade) }}</span>
             </div>
           </div>
-
-          <div class="text-body2 text-grey-7 q-mb-xs">
-            <q-icon name="person" size="14px" class="q-mr-xs" />{{ s.parentName }}
-            <q-icon name="phone" size="14px" class="q-ml-sm q-mr-xs" />{{ s.phone }}
-            <template v-if="s.school">
-              <q-icon name="school" size="14px" class="q-ml-sm q-mr-xs" />{{ s.school }}
-            </template>
+          <div class="row items-center no-wrap q-gutter-xs q-ml-xs">
+            <q-btn flat round dense size="sm" icon="edit" class="row-icon-btn" @click="openEdit(s)">
+              <q-tooltip>編輯</q-tooltip>
+            </q-btn>
+            <q-btn flat round dense size="sm" icon="archive" class="row-icon-btn" @click="confirmArchive(s)">
+              <q-tooltip>封存學生</q-tooltip>
+            </q-btn>
           </div>
+        </div>
 
-          <div class="row items-center q-gutter-xs q-mb-xs">
-            <q-badge v-for="d in s.scheduleDays" :key="d" color="primary" outline style="font-size: 12px">
-              {{ dayLabel[d] }}
-            </q-badge>
-          </div>
+        <div class="text-body2 text-grey-7 q-mb-xs">
+          <q-icon name="person" size="14px" class="q-mr-xs" />{{ s.parentName || '—' }}
+          <q-icon name="phone" size="14px" class="q-ml-sm q-mr-xs" />{{ s.phone || '—' }}
+          <template v-if="s.school">
+            <q-icon name="school" size="14px" class="q-ml-sm q-mr-xs" />{{ s.school }}
+          </template>
+        </div>
 
-          <div v-if="s.notes" class="text-body2 text-grey-7" style="font-size: 12px">
-            {{ s.notes }}
-          </div>
-        </q-card-section>
-
-        <q-separator />
-
-        <q-card-actions class="q-px-md q-py-xs row items-center">
-          <span class="text-body2">
-            餘額：
-            <q-badge :color="balanceColor(balances[s.parentId])" class="q-pa-xs" style="font-size: 13px">
-              ${{ balances[s.parentId] ?? 0 }}
-            </q-badge>
+        <div v-if="s.scheduleDays?.length" class="row items-center q-gutter-xs q-mb-xs">
+          <span v-for="d in s.scheduleDays" :key="d" class="day-pill">
+            {{ dayLabel[d] }}
           </span>
-          <q-space />
-          <q-btn flat dense icon="savings" label="儲值" color="primary" size="sm" @click="openTopup(s)" />
-          <q-btn flat dense icon="history" label="記錄" color="grey-7" size="sm" @click="openDetail(s)" />
-        </q-card-actions>
-      </q-card>
+        </div>
 
-      <div v-if="!filtered.length" class="text-center text-grey q-pa-xl">
-        <q-icon name="people_outline" size="56px" class="q-mb-sm" /><br />沒有符合的學生
+        <div v-if="s.notes" class="text-body2 text-grey-6 q-mb-xs" style="font-size: 12.5px; white-space: pre-line">
+          {{ s.notes }}
+        </div>
+
+        <div class="student-card-footer">
+          <div class="row items-center q-gutter-xs">
+            <span class="text-caption text-grey-7">餘額</span>
+            <span class="balance-pill" :class="`balance-pill--${balanceColor(balances[s.parentId])}`">
+              ${{ balances[s.parentId] ?? 0 }}
+            </span>
+          </div>
+          <div class="row items-center q-gutter-xs">
+            <q-btn
+              unelevated
+              no-caps
+              dense
+              icon="savings"
+              label="儲值"
+              class="card-action-btn card-action-btn--primary"
+              @click="openTopup(s)"
+            />
+            <q-btn
+              unelevated
+              no-caps
+              dense
+              icon="history"
+              label="記錄"
+              class="card-action-btn"
+              @click="openDetail(s)"
+            />
+          </div>
+        </div>
       </div>
     </template>
 
-    <!-- 桌機：表格 -->
-    <q-table
-      v-else
-      :rows="filtered"
-      :columns="columns"
-      row-key="id"
-      flat
-      bordered
-      :rows-per-page-options="[20, 50, 0]" rows-per-page-label="每頁筆數"
-    >
-      <template #body-cell-grade="props">
-        <q-td :props="props">{{ gradeText(props.row.grade) }}</q-td>
-      </template>
-      <template #body-cell-scheduleDays="props">
-        <q-td :props="props">
-          <q-badge
-            v-for="d in props.row.scheduleDays"
-            :key="d"
-            color="primary"
-            outline
-            class="q-mr-xs"
-          >
-            {{ dayLabel[d] }}
-          </q-badge>
-        </q-td>
-      </template>
-      <template #body-cell-notes="props">
-        <q-td :props="props">{{ props.row.notes || '-' }}</q-td>
-      </template>
-      <template #body-cell-balance="props">
-        <q-td :props="props">
-          <span class="text-body2">
-            <q-badge
-              :color="balanceColor(balances[props.row.parentId])"
-              class="q-pa-xs"
-              style="font-size: 13px"
-            >
-              ${{ balances[props.row.parentId] ?? 0 }}
-            </q-badge>
-          </span>
-        </q-td>
-      </template>
-      <template #body-cell-actions="props">
-        <q-td :props="props" class="text-center" @click.stop>
-          <q-btn
-            flat
-            dense
-            round
-            icon="savings"
-            color="primary"
-            size="sm"
-            @click="openTopup(props.row)"
-          >
-            <q-tooltip>儲值</q-tooltip>
-          </q-btn>
-          <q-btn
-            flat
-            dense
-            round
-            icon="history"
-            color="grey-7"
-            size="sm"
-            @click="openDetail(props.row)"
-          >
-            <q-tooltip>消費記錄</q-tooltip>
-          </q-btn>
-          <q-btn flat dense round icon="edit" color="primary" size="sm"
-            @click="openEdit(props.row)" />
-          <q-btn flat dense round icon="archive" color="grey-7" size="sm"
-            @click="confirmArchive(props.row)">
-            <q-tooltip>封存學生</q-tooltip>
-          </q-btn>
-        </q-td>
-      </template>
-    </q-table>
-
-
-    <!-- ══════════ 新增/編輯 Dialog ══════════ -->
-    <q-dialog v-model="showFormDialog" persistent>
-      <q-card style="width: min(95vw, 480px)">
-        <q-card-section class="row items-center q-pb-none">
-          <div class="text-h6">{{ isEdit ? '編輯學生' : '新增學生' }}</div>
-          <q-space />
-          <q-btn icon="close" flat round dense v-close-popup />
-        </q-card-section>
-        <q-card-section>
-          <q-form @submit.prevent="saveStudent" class="q-gutter-sm">
-            <q-input
-              v-model="form.name"
-              label="姓名 *"
-              outlined
-              dense
-              :rules="[(v) => !!v || '請填寫姓名']"
-            />
-            <q-select
-              v-model="form.grade"
-              label="年級 *"
-              outlined
-              dense
-              :options="gradeOptions"
-              emit-value
-              map-options
-              :rules="[(v) => !!v || '請選擇年級']"
-            />
-            <q-select
-              v-model="form.school"
-              :options="schoolOptions"
-              label="就讀學校"
-              outlined dense clearable
-              use-input input-debounce="0"
-              new-value-mode="add-unique"
-              hint="可直接輸入其他學校名稱"
-            />
-            <q-select
-              v-model="form.parentId"
-              :options="parentSelectOptions"
-              label="家長 *"
-              outlined dense emit-value map-options use-input input-debounce="0"
-              @filter="filterParents"
-              :rules="[(v) => !!v || '請選擇家長']"
-            >
-              <template #no-option>
-                <q-item>
-                  <q-item-section class="text-grey">查無家長，點右側 + 新增</q-item-section>
-                </q-item>
-              </template>
-              <template #after>
-                <q-btn flat dense round icon="person_add" color="primary" @click="openInlineParent">
-                  <q-tooltip>新增家長</q-tooltip>
-                </q-btn>
-              </template>
-            </q-select>
-            <div v-if="selectedParent" class="text-caption text-grey-7 q-pl-sm q-mb-xs">
-              <q-icon name="phone" size="14px" />{{ selectedParent.phone || '未填電話' }}
-              ・名下 {{ siblingCount }} 位學生
-              <span v-if="selectedParent.lineUserId" class="text-positive q-ml-xs">
-                <q-icon name="link" size="13px" />已綁 LINE
+    <!-- 桌機：質感圓角表格 -->
+    <div v-else class="students-table-wrap">
+      <q-table
+        :rows="filtered"
+        :columns="columns"
+        row-key="id"
+        flat
+        :rows-per-page-options="[20, 50, 0]"
+        rows-per-page-label="每頁筆數"
+      >
+        <template #body-cell-grade="props">
+          <q-td :props="props">
+            <span class="grade-tag">{{ gradeText(props.row.grade) }}</span>
+          </q-td>
+        </template>
+        <template #body-cell-name="props">
+          <q-td :props="props">
+            <span class="text-weight-bold">{{ props.row.name }}</span>
+          </q-td>
+        </template>
+        <template #body-cell-school="props">
+          <q-td :props="props">
+            <span v-if="props.row.school" class="text-grey-8">{{ props.row.school }}</span>
+            <span v-else class="text-grey-4">—</span>
+          </q-td>
+        </template>
+        <template #body-cell-parentName="props">
+          <q-td :props="props">
+            <span v-if="props.row.parentName">{{ props.row.parentName }}</span>
+            <span v-else class="text-grey-4">—</span>
+          </q-td>
+        </template>
+        <template #body-cell-phone="props">
+          <q-td :props="props">
+            <span v-if="props.row.phone" class="text-grey-8">{{ props.row.phone }}</span>
+            <span v-else class="text-grey-4">—</span>
+          </q-td>
+        </template>
+        <template #body-cell-scheduleDays="props">
+          <q-td :props="props">
+            <div v-if="props.row.scheduleDays?.length" class="row items-center q-gutter-xs no-wrap">
+              <span v-for="d in props.row.scheduleDays" :key="d" class="day-pill">
+                {{ dayLabel[d] }}
               </span>
             </div>
-            <div class="text-body2 text-grey-8 q-mt-sm">上課星期</div>
-            <div class="row q-gutter-sm">
-              <q-checkbox
-                v-for="(label, day) in dayLabel"
-                :key="day"
-                v-model="form.scheduleDays"
-                :val="Number(day)"
-                :label="label"
-                color="primary"
+            <span v-else class="text-grey-4">—</span>
+          </q-td>
+        </template>
+        <template #body-cell-notes="props">
+          <q-td :props="props" style="white-space: pre-line">
+            <span v-if="props.row.notes" class="text-grey-7">{{ props.row.notes }}</span>
+            <span v-else class="text-grey-4">—</span>
+          </q-td>
+        </template>
+        <template #body-cell-balance="props">
+          <q-td :props="props">
+            <span
+              class="balance-pill"
+              :class="`balance-pill--${balanceColor(balances[props.row.parentId])}`"
+            >
+              ${{ balances[props.row.parentId] ?? 0 }}
+            </span>
+          </q-td>
+        </template>
+        <template #body-cell-actions="props">
+          <q-td :props="props" class="text-right" @click.stop>
+            <div class="row items-center justify-end no-wrap q-gutter-xs">
+              <q-btn
+                flat
+                dense
+                round
+                size="sm"
+                icon="savings"
+                class="row-icon-btn row-icon-btn--accent"
+                @click="openTopup(props.row)"
+              >
+                <q-tooltip>儲值</q-tooltip>
+              </q-btn>
+              <q-btn
+                flat
+                dense
+                round
+                size="sm"
+                icon="history"
+                class="row-icon-btn"
+                @click="openDetail(props.row)"
+              >
+                <q-tooltip>消費記錄</q-tooltip>
+              </q-btn>
+              <q-btn
+                flat
+                dense
+                round
+                size="sm"
+                icon="edit"
+                class="row-icon-btn"
+                @click="openEdit(props.row)"
+              >
+                <q-tooltip>編輯</q-tooltip>
+              </q-btn>
+              <q-btn
+                flat
+                dense
+                round
+                size="sm"
+                icon="archive"
+                class="row-icon-btn"
+                @click="confirmArchive(props.row)"
+              >
+                <q-tooltip>封存學生</q-tooltip>
+              </q-btn>
+            </div>
+          </q-td>
+        </template>
+      </q-table>
+    </div>
+
+    <!-- ══════════ 新增 / 編輯學生 Dialog（統一分區圓角白卡風格）══════════ -->
+    <q-dialog v-model="showFormDialog" persistent :maximized="$q.screen.lt.sm">
+      <q-card class="modern-dialog-card modern-dialog-card--form">
+        <q-card-section class="modern-dialog-header">
+          <span class="text-subtitle1 text-weight-bold">{{ isEdit ? '編輯學生' : '新增學生' }}</span>
+          <q-space />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
+        </q-card-section>
+
+        <q-form @submit.prevent="saveStudent">
+          <q-card-section class="modern-dialog-body">
+            <!-- 基本資料 -->
+            <div class="modern-dialog-section q-gutter-y-sm">
+              <div class="section-mini-label">基本資料</div>
+              <q-input
+                v-model="form.name"
+                label="姓名 *"
+                outlined
+                dense
+                :rules="[(v) => !!v || '請填寫姓名']"
+              />
+              <div class="row q-col-gutter-sm">
+                <div class="col-12 col-sm-5">
+                  <q-select
+                    v-model="form.grade"
+                    label="年級 *"
+                    outlined
+                    dense
+                    :options="gradeOptions"
+                    emit-value
+                    map-options
+                    :rules="[(v) => !!v || '請選擇年級']"
+                  />
+                </div>
+                <div class="col-12 col-sm-7">
+                  <q-select
+                    v-model="form.school"
+                    :options="schoolOptions"
+                    label="就讀學校"
+                    outlined
+                    dense
+                    clearable
+                    use-input
+                    input-debounce="0"
+                    new-value-mode="add-unique"
+                    hint="可直接輸入其他學校名稱"
+                  />
+                </div>
+              </div>
+              <q-select
+                v-model="form.parentId"
+                :options="parentSelectOptions"
+                label="家長 *"
+                outlined
+                dense
+                emit-value
+                map-options
+                use-input
+                input-debounce="0"
+                @filter="filterParents"
+                :rules="[(v) => !!v || '請選擇家長']"
+              >
+                <template #no-option>
+                  <q-item>
+                    <q-item-section class="text-grey">查無家長，點右側 + 新增</q-item-section>
+                  </q-item>
+                </template>
+                <template #after>
+                  <q-btn
+                    unelevated
+                    dense
+                    icon="person_add"
+                    class="inline-add-btn"
+                    @click="openInlineParent"
+                  >
+                    <q-tooltip>新增家長</q-tooltip>
+                  </q-btn>
+                </template>
+              </q-select>
+              <div v-if="selectedParent" class="parent-info-hint">
+                <q-icon name="phone" size="14px" />
+                <span>{{ selectedParent.phone || '未填電話' }}</span>
+                <span class="hint-sep">·</span>
+                <span>名下 {{ siblingCount }} 位學生</span>
+                <span v-if="selectedParent.lineUserId" class="text-positive row items-center no-wrap q-ml-xs">
+                  <q-icon name="link" size="13px" class="q-mr-xs" />已綁 LINE
+                </span>
+              </div>
+            </div>
+
+            <!-- 上課星期與備註 -->
+            <div class="modern-dialog-section q-gutter-y-sm">
+              <div class="section-mini-label">上課星期與備註</div>
+              <div class="row q-gutter-x-sm q-gutter-y-xs">
+                <q-checkbox
+                  v-for="(label, day) in dayLabel"
+                  :key="day"
+                  v-model="form.scheduleDays"
+                  :val="Number(day)"
+                  :label="label"
+                  dense
+                  color="primary"
+                />
+              </div>
+              <q-input
+                v-model="form.notes"
+                label="備註（過敏、素食等）"
+                outlined
+                dense
+                type="textarea"
+                rows="2"
+                autogrow
               />
             </div>
-            <q-input
-              v-model="form.notes"
-              label="備註（過敏、素食等）"
-              outlined
-              dense
-              type="textarea"
-              rows="2"
-              autogrow
+          </q-card-section>
+
+          <q-card-actions align="right" class="modern-dialog-footer">
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn
+              type="submit"
+              unelevated
+              no-caps
+              color="primary"
+              icon="check"
+              :label="isEdit ? '更新' : '新增'"
+              class="toolbar-btn-primary"
             />
-            <div class="row justify-end q-mt-md q-gutter-sm">
-              <q-btn flat label="取消" v-close-popup />
-              <q-btn type="submit" color="primary" :label="isEdit ? '更新' : '新增'" />
-            </div>
-          </q-form>
-        </q-card-section>
+          </q-card-actions>
+        </q-form>
       </q-card>
     </q-dialog>
 
-    <!-- ══════════ 消費記錄 Dialog ══════════ -->
+    <!-- ══════════ 消費記錄 Dialog（統一分區圓角白卡風格）══════════ -->
     <q-dialog v-model="showDetail" :maximized="$q.screen.lt.sm">
-      <q-card style="width: min(95vw, 500px); max-height: 88vh" class="column">
-        <q-card-section class="row items-center q-pb-none">
-          <div>
-            <div class="text-h6">{{ detailStudent?.name }}</div>
-            <div class="text-body2 text-grey-7">
-              {{ gradeText(detailStudent?.grade) }}・{{ detailStudent?.phone }}
-            </div>
+      <q-card class="modern-dialog-card modern-dialog-card--wide detail-dialog-card">
+        <q-card-section class="modern-dialog-header">
+          <div class="row items-center no-wrap q-gutter-sm">
+            <span class="text-subtitle1 text-weight-bold">{{ detailStudent?.name }}</span>
+            <span class="dialog-chip">{{ gradeText(detailStudent?.grade) }}</span>
+            <span v-if="detailStudent?.phone" class="text-caption text-grey-6">
+              {{ detailStudent.phone }}
+            </span>
           </div>
           <q-space />
-          <q-btn icon="close" flat round dense v-close-popup />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
         </q-card-section>
 
-        <q-card-section class="text-center q-py-sm">
-          <div class="text-body2 text-grey-6">剩餘餐費</div>
-          <div
-            class="text-h3 text-weight-bold"
-            :class="'text-' + balanceColor(balances[detailStudent?.parentId])"
-          >
-            ${{ balances[detailStudent?.parentId] ?? 0 }}
+        <!-- 固定於頂端：剩餘餐費 + 兄弟姊妹篩選卡 -->
+        <q-card-section class="detail-dialog-sticky">
+          <div class="modern-dialog-section">
+            <div class="row items-center justify-between">
+              <span class="text-body2 text-grey-7">剩餘餐費</span>
+              <span
+                class="text-h5 text-weight-bold"
+                :class="'text-' + balanceColor(balances[detailStudent?.parentId])"
+              >
+                ${{ balances[detailStudent?.parentId] ?? 0 }}
+              </span>
+            </div>
+
+            <div v-if="detailKids.length >= 2" class="chip-filter-bar summary-top-divider q-pt-sm q-mt-sm">
+              <button
+                v-for="opt in detailFilterOptions"
+                :key="opt.value"
+                type="button"
+                class="month-chip"
+                :class="{ 'is-active': detailFilter === opt.value }"
+                @click="detailFilter = opt.value"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
           </div>
         </q-card-section>
 
-        <q-separator />
-        <div class="q-px-md q-pt-md text-subtitle2 text-grey-8">消費記錄</div>
-        <div v-if="detailKids.length >= 2" class="q-px-md q-pt-sm row q-gutter-xs">
-          <q-chip
-            v-for="opt in detailFilterOptions"
-            :key="opt.value"
-            clickable
-            dense
-            :outline="detailFilter !== opt.value"
-            color="primary"
-            :text-color="detailFilter === opt.value ? 'white' : 'primary'"
-            @click="detailFilter = opt.value"
-          >
-            {{ opt.label }}
-          </q-chip>
-        </div>
-        <div style="max-height: 50vh; overflow-y: auto">
-          <q-list separator>
-            <q-item v-for="tx in filteredDetailTransactions" :key="tx.id" dense>
-              <q-item-section avatar>
+        <!-- 僅下方消費記錄捲動 -->
+        <q-card-section class="detail-dialog-scroll">
+          <div v-if="filteredDetailTransactions.length" class="modern-dialog-section">
+            <div
+              v-for="(tx, idx) in filteredDetailTransactions"
+              :key="tx.id"
+              class="tx-entry"
+              :class="{ 'is-last': idx === filteredDetailTransactions.length - 1 }"
+            >
+              <div class="row items-center no-wrap q-gutter-sm">
                 <q-icon
                   :name="tx.type === 'topup' ? 'add_circle' : tx.type === 'refund' ? 'undo' : 'remove_circle'"
                   :color="tx.type === 'topup' ? 'positive' : 'negative'"
+                  size="18px"
                 />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>
-                  <q-badge v-if="tx.type === 'deduct'" color="primary" outline class="q-mr-xs">
-                    {{ txStudentName(tx) }}
-                  </q-badge>{{ tx.note }}
-                </q-item-label>
-                <q-item-label caption>{{ tx.datetime || tx.date }}</q-item-label>
-              </q-item-section>
-              <q-item-section side>
+                <div class="col" style="min-width: 0">
+                  <div class="text-body2">
+                    <span v-if="tx.type === 'deduct'" class="tx-kid-tag q-mr-xs">
+                      {{ txStudentName(tx) }}
+                    </span>
+                    <span>{{ tx.note }}</span>
+                  </div>
+                  <div class="text-caption text-grey-6">{{ tx.datetime || tx.date }}</div>
+                </div>
                 <span
-                  class="text-weight-bold"
+                  class="text-subtitle2 text-weight-bold"
                   :class="tx.type === 'topup' ? 'text-positive' : 'text-negative'"
                 >
                   {{ tx.type === 'topup' ? '+' : '' }}{{ tx.amount }}
                 </span>
-              </q-item-section>
-            </q-item>
-            <q-item v-if="!filteredDetailTransactions.length">
-              <q-item-section class="text-grey text-center q-pa-md">尚無消費記錄</q-item-section>
-            </q-item>
-          </q-list>
-        </div>
+              </div>
+            </div>
+          </div>
+
+          <div v-else class="modern-dialog-section text-center text-grey q-pa-lg">
+            <q-icon name="receipt_long" size="42px" class="q-mb-xs" /><br />
+            尚無消費記錄
+          </div>
+        </q-card-section>
+
+        <q-card-actions align="right" class="modern-dialog-footer">
+          <q-btn unelevated no-caps label="關閉" class="toolbar-btn-secondary" v-close-popup />
+        </q-card-actions>
       </q-card>
     </q-dialog>
 
     <!-- ══════════ 新增家長 Dialog（學生表單內 inline）══════════ -->
     <q-dialog v-model="showInlineParent" persistent>
-      <q-card style="width: min(95vw, 360px)">
-        <q-card-section class="row items-center q-pb-none">
-          <div class="text-h6">新增家長</div>
+      <q-card class="modern-dialog-card modern-dialog-card--narrow">
+        <q-card-section class="modern-dialog-header">
+          <span class="text-subtitle1 text-weight-bold">新增家長</span>
           <q-space />
-          <q-btn icon="close" flat round dense v-close-popup />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
         </q-card-section>
-        <q-card-section>
-          <q-form @submit.prevent="createParentInline" class="q-gutter-sm">
-            <q-input v-model="inlineParent.name" label="家長姓名 *" outlined dense
-              :rules="[(v) => !!v || '請填寫姓名']" />
-            <q-input v-model="inlineParent.phone" label="聯絡電話" outlined dense
-              hint="作為防止重複的依據，建議填寫" />
-            <div class="row justify-end q-mt-md q-gutter-sm">
-              <q-btn flat label="取消" v-close-popup />
-              <q-btn type="submit" color="primary" label="新增並選用" />
+
+        <q-form @submit.prevent="createParentInline">
+          <q-card-section class="modern-dialog-body">
+            <div class="modern-dialog-section q-gutter-y-sm">
+              <q-input
+                v-model="inlineParent.name"
+                label="家長姓名 *"
+                outlined
+                dense
+                autofocus
+                :rules="[(v) => !!v || '請填寫姓名']"
+              />
+              <q-input
+                v-model="inlineParent.phone"
+                label="聯絡電話"
+                outlined
+                dense
+                hint="作為防止重複的依據，建議填寫"
+              />
             </div>
-          </q-form>
-        </q-card-section>
+          </q-card-section>
+
+          <q-card-actions align="right" class="modern-dialog-footer">
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn
+              type="submit"
+              unelevated
+              no-caps
+              color="primary"
+              icon="check"
+              label="新增並選用"
+              class="toolbar-btn-primary"
+            />
+          </q-card-actions>
+        </q-form>
       </q-card>
     </q-dialog>
 
     <!-- ══════════ 儲值 Dialog ══════════ -->
     <q-dialog v-model="showTopupDialog" persistent>
-      <q-card style="width: min(95vw, 360px)">
-        <q-card-section class="row items-center q-pb-none">
-          <div class="text-h6">儲值 - {{ topupTarget?.name }}</div>
+      <q-card class="modern-dialog-card modern-dialog-card--narrow">
+        <q-card-section class="modern-dialog-header">
+          <div class="row items-center no-wrap q-gutter-sm">
+            <span class="text-subtitle1 text-weight-bold">餐費儲值</span>
+            <span class="dialog-chip">{{ topupTarget?.name }}</span>
+          </div>
           <q-space />
-          <q-btn icon="close" flat round dense v-close-popup />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
         </q-card-section>
-        <q-card-section>
-          <q-form @submit.prevent="doTopup" class="q-gutter-sm">
-            <q-input
-              v-model.number="topupAmount"
-              label="儲值金額 *"
-              outlined
-              dense
-              type="number"
-              prefix="$"
-              :rules="[(v) => v > 0 || '請輸入正確金額']"
-            />
-            <q-input v-model="topupNote" label="備註（如：七月儲值）" outlined dense />
-            <div class="row justify-end q-mt-md q-gutter-sm">
-              <q-btn flat label="取消" v-close-popup />
-              <q-btn type="submit" color="primary" label="確認儲值" icon="savings" />
+
+        <q-form @submit.prevent="doTopup">
+          <q-card-section class="modern-dialog-body">
+            <div class="modern-dialog-section q-gutter-y-sm">
+              <div class="row items-center justify-between q-pb-xs">
+                <span class="text-caption text-grey-7">目前餘額</span>
+                <span
+                  class="balance-pill"
+                  :class="`balance-pill--${balanceColor(balances[topupTarget?.parentId])}`"
+                >
+                  ${{ balances[topupTarget?.parentId] ?? 0 }}
+                </span>
+              </div>
+              <q-input
+                v-model.number="topupAmount"
+                label="儲值金額 *"
+                outlined
+                dense
+                type="number"
+                prefix="$"
+                autofocus
+                :rules="[(v) => v > 0 || '請輸入正確金額']"
+              />
+              <q-input v-model="topupNote" label="備註（如：七月儲值）" outlined dense />
             </div>
-          </q-form>
-        </q-card-section>
+          </q-card-section>
+
+          <q-card-actions align="right" class="modern-dialog-footer">
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn
+              type="submit"
+              unelevated
+              no-caps
+              color="primary"
+              icon="savings"
+              label="確認儲值"
+              class="toolbar-btn-primary"
+            />
+          </q-card-actions>
+        </q-form>
       </q-card>
     </q-dialog>
   </q-page>
@@ -449,8 +673,14 @@ const columns = [
   { name: 'scheduleDays', label: '上課日', field: 'scheduleDays', align: 'left' },
   { name: 'notes', label: '備註', field: 'notes', align: 'left' },
   { name: 'balance', label: '剩餘餐費', field: 'id', align: 'left' },
-  { name: 'actions', label: '操作', field: 'actions', align: 'center' },
+  { name: 'actions', label: '操作', field: 'actions', align: 'right', style: 'width: 152px' },
 ]
+
+const hasActiveFilter = computed(() => Boolean(search.value?.trim()) || selectedGrade.value !== null)
+function resetFilters() {
+  search.value = ''
+  selectedGrade.value = null
+}
 
 const filtered = computed(() => {
   let list = students.value
@@ -731,3 +961,634 @@ function today() {
   return localDate()
 }
 </script>
+
+<style scoped>
+/* ── 柔和工具列卡片（統一設計稿 A）── */
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: #f8f9fb;
+  border: 1px solid #e6e8ec;
+}
+.toolbar-left,
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.toolbar-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #26292e;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #eceff3;
+  color: #5f6672;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--q-primary);
+}
+.toolbar-btn-secondary {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background-color: #eaedf2;
+  color: #3c424d;
+  transition: background-color 0.15s ease;
+}
+.toolbar-btn-secondary:hover {
+  background-color: #dfe4ec;
+}
+.toolbar-btn-primary {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.toolbar-btn-secondary :deep(.q-icon),
+.toolbar-btn-primary :deep(.q-icon) {
+  font-size: 16px;
+  margin-right: 4px;
+}
+@media (max-width: 600px) {
+  .page-toolbar {
+    padding: 8px 10px;
+    gap: 8px;
+  }
+  .toolbar-left,
+  .toolbar-actions {
+    width: 100%;
+  }
+  .toolbar-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* ── 精簡膠囊篩選列 ── */
+.students-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filter-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  width: 210px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background-color: #f4f6f8;
+  border: 1px solid #e2e5ea;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.filter-search-box:focus-within {
+  background-color: #ffffff;
+  border-color: var(--q-primary);
+}
+.filter-search-box.is-filled {
+  background-color: #ffffff;
+  border-color: color-mix(in srgb, var(--q-primary) 55%, #dfe3e8);
+}
+.filter-search-icon {
+  color: #8c95a3;
+  flex-shrink: 0;
+}
+.filter-search-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  color: #26292e;
+}
+.filter-search-input::placeholder {
+  color: #9aa2af;
+}
+.filter-clear-icon {
+  color: #8c95a3;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 50%;
+  padding: 1px;
+}
+.filter-clear-icon:hover {
+  color: #3c424d;
+  background-color: rgba(0, 0, 0, 0.06);
+}
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e5ea;
+  background-color: #f4f6f8;
+  color: #4b525e;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.filter-pill:hover {
+  background-color: #eaedf2;
+  border-color: #d2d7df;
+}
+.filter-pill.is-active {
+  background-color: color-mix(in srgb, var(--q-primary) 11%, white);
+  border-color: color-mix(in srgb, var(--q-primary) 42%, white);
+  color: var(--q-primary);
+  font-weight: 600;
+}
+.filter-pill-icon {
+  opacity: 0.85;
+}
+.filter-pill-arrow {
+  opacity: 0.65;
+  margin-right: -3px;
+}
+.filter-pill-clear {
+  margin-right: -2px;
+  border-radius: 50%;
+  padding: 1px;
+}
+.filter-pill-clear:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 20%, transparent);
+}
+.filter-reset-btn {
+  border: none;
+  background: transparent;
+  color: #7a828f;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.filter-reset-btn:hover {
+  color: var(--q-primary);
+  background-color: rgba(0, 0, 0, 0.04);
+}
+.filter-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5f6672;
+}
+@media (max-width: 600px) {
+  .filter-search-box {
+    width: 100%;
+  }
+}
+
+/* ── 列表、標籤與手機卡片 ── */
+.students-table-wrap {
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+.students-table-wrap :deep(thead th) {
+  background-color: #f8f9fb;
+  color: #5f6672;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.student-mobile-card {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.student-card-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6e8ec;
+}
+.grade-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #f0f2f5;
+  color: #4b525e;
+  white-space: nowrap;
+}
+.day-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--q-primary);
+  background-color: color-mix(in srgb, var(--q-primary) 9%, white);
+  border: 1px solid color-mix(in srgb, var(--q-primary) 26%, white);
+  white-space: nowrap;
+}
+.balance-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.balance-pill--positive {
+  background-color: #e8f5e9;
+  color: #2e7d32;
+}
+.balance-pill--warning {
+  background-color: #fff3e0;
+  color: #c75b12;
+}
+.balance-pill--negative {
+  background-color: #ffebee;
+  color: #c62828;
+}
+.card-action-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #eaedf2;
+  color: #3c424d;
+}
+.card-action-btn :deep(.q-icon) {
+  font-size: 14px;
+  margin-right: 3px;
+}
+.card-action-btn--primary {
+  background-color: color-mix(in srgb, var(--q-primary) 12%, white);
+  color: var(--q-primary);
+}
+.row-icon-btn {
+  color: #6b7280;
+}
+.row-icon-btn:hover {
+  color: var(--q-primary);
+  background-color: #eaedf2;
+}
+.row-icon-btn--accent {
+  color: var(--q-primary);
+}
+.row-icon-btn--accent:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 12%, transparent);
+}
+.empty-state-box {
+  text-align: center;
+  padding: 48px 16px;
+  border: 1px dashed #dfe3e8;
+  border-radius: 10px;
+  background-color: #fafbfc;
+}
+
+/* ── 統一分區圓角白卡彈窗 ── */
+.modern-dialog-card {
+  width: min(95vw, 460px);
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+.modern-dialog-card--form {
+  width: min(95vw, 500px);
+}
+.modern-dialog-card--wide {
+  width: min(95vw, 520px);
+}
+.modern-dialog-card--narrow {
+  width: min(95vw, 390px);
+}
+.modern-dialog-header {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  background-color: #ffffff;
+  border-bottom: 1px solid #eaedf2;
+}
+.dialog-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: #f0f2f5;
+  color: #5f6672;
+}
+.modern-dialog-body {
+  padding: 14px 16px;
+  background-color: #f5f7fa;
+  max-height: 70vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.modern-dialog-section {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.modern-dialog-footer {
+  padding: 10px 16px;
+  gap: 8px;
+  background-color: #ffffff;
+  border-top: 1px solid #eaedf2;
+}
+.detail-dialog-card {
+  display: flex;
+  flex-direction: column;
+  max-height: 85vh;
+}
+.detail-dialog-card .modern-dialog-header,
+.detail-dialog-card .modern-dialog-footer {
+  flex-shrink: 0;
+}
+.detail-dialog-sticky {
+  flex-shrink: 0;
+  padding: 12px 16px 8px;
+  background-color: #f5f7fa;
+  border-bottom: 1px solid #e6e8ec;
+}
+.detail-dialog-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 16px 14px;
+  background-color: #f5f7fa;
+}
+.section-mini-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: #5f6672;
+  margin-bottom: 2px;
+}
+.inline-add-btn {
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  border-radius: 8px;
+  background-color: color-mix(in srgb, var(--q-primary) 12%, white);
+  color: var(--q-primary);
+}
+.inline-add-btn:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 20%, white);
+}
+.parent-info-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: #f4f6f8;
+  font-size: 12px;
+  color: #5f6672;
+}
+.hint-sep {
+  opacity: 0.5;
+}
+.chip-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.month-chip {
+  padding: 4px 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  border: 1px solid #dfe3e8;
+  background-color: #ffffff;
+  color: #5f6672;
+  cursor: pointer;
+}
+.month-chip.is-active {
+  background-color: var(--q-primary);
+  border-color: var(--q-primary);
+  color: #ffffff;
+}
+.summary-top-divider {
+  border-top: 1px dashed #e6e8ec;
+}
+.tx-entry {
+  padding: 9px 0;
+  border-bottom: 1px solid #eaedf2;
+}
+.tx-entry:first-child {
+  padding-top: 2px;
+}
+.tx-entry.is-last {
+  padding-bottom: 2px;
+  border-bottom: none;
+}
+.tx-kid-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--q-primary);
+  background-color: color-mix(in srgb, var(--q-primary) 10%, white);
+}
+</style>
+
+<style>
+/* ── 學生管理暗黑模式 ── */
+body.body--dark .page-toolbar {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .toolbar-title {
+  color: #e4e6eb;
+}
+body.body--dark .status-pill {
+  background-color: #303132;
+  color: #b0b3b8;
+}
+body.body--dark .toolbar-btn-secondary {
+  background-color: #333538;
+  color: #e4e6eb;
+}
+body.body--dark .toolbar-btn-secondary:hover {
+  background-color: #3e4044;
+}
+body.body--dark .filter-search-box {
+  background-color: #262729;
+  border-color: #3a3b3c;
+}
+body.body--dark .filter-search-box:focus-within,
+body.body--dark .filter-search-box.is-filled {
+  background-color: #1f2022;
+  border-color: var(--q-primary);
+}
+body.body--dark .filter-search-input {
+  color: #e4e6eb;
+}
+body.body--dark .filter-search-input::placeholder {
+  color: #7c8085;
+}
+body.body--dark .filter-pill {
+  background-color: #262729;
+  border-color: #3a3b3c;
+  color: #b0b3b8;
+}
+body.body--dark .filter-pill:hover {
+  background-color: #303235;
+  border-color: #4a4c50;
+}
+body.body--dark .filter-pill.is-active {
+  background-color: color-mix(in srgb, var(--q-primary) 18%, #242526);
+  border-color: color-mix(in srgb, var(--q-primary) 55%, #3a3b3c);
+  color: var(--q-primary);
+}
+body.body--dark .filter-reset-btn {
+  color: #9a9da1;
+}
+body.body--dark .filter-reset-btn:hover {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+body.body--dark .filter-count {
+  color: #b0b3b8;
+}
+body.body--dark .students-table-wrap,
+body.body--dark .student-mobile-card,
+body.body--dark .empty-state-box {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .students-table-wrap thead th {
+  background-color: #2b2c2e;
+  color: #b0b3b8;
+}
+body.body--dark .student-card-footer {
+  border-color: #3a3b3c;
+}
+body.body--dark .grade-tag {
+  background-color: #303132;
+  color: #d0d3d8;
+}
+body.body--dark .day-pill {
+  background-color: color-mix(in srgb, var(--q-primary) 18%, #242526);
+  border-color: color-mix(in srgb, var(--q-primary) 45%, #3a3b3c);
+}
+body.body--dark .balance-pill--positive {
+  background-color: rgba(76, 175, 80, 0.18);
+  color: #81c784;
+}
+body.body--dark .balance-pill--warning {
+  background-color: rgba(255, 152, 0, 0.2);
+  color: #ffb74d;
+}
+body.body--dark .balance-pill--negative {
+  background-color: rgba(244, 67, 54, 0.2);
+  color: #e57373;
+}
+body.body--dark .card-action-btn {
+  background-color: #333538;
+  color: #e4e6eb;
+}
+body.body--dark .card-action-btn--primary {
+  background-color: color-mix(in srgb, var(--q-primary) 20%, #242526);
+  color: var(--q-primary);
+}
+body.body--dark .row-icon-btn {
+  color: #9a9da1;
+}
+body.body--dark .row-icon-btn:hover {
+  background-color: #333538;
+  color: var(--q-primary);
+}
+body.body--dark .row-icon-btn--accent {
+  color: var(--q-primary);
+}
+body.body--dark .modern-dialog-header,
+body.body--dark .modern-dialog-footer {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .dialog-chip {
+  background-color: #333538;
+  color: #b0b3b8;
+}
+body.body--dark .modern-dialog-body,
+body.body--dark .detail-dialog-scroll {
+  background-color: #18191a;
+}
+body.body--dark .detail-dialog-sticky {
+  background-color: #18191a;
+  border-bottom-color: #3a3b3c;
+}
+body.body--dark .modern-dialog-section {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .section-mini-label {
+  color: #b0b3b8;
+}
+body.body--dark .inline-add-btn {
+  background-color: color-mix(in srgb, var(--q-primary) 20%, #242526);
+}
+body.body--dark .parent-info-hint {
+  background-color: #2b2c2e;
+  color: #b0b3b8;
+}
+body.body--dark .month-chip {
+  background-color: #2b2c2e;
+  border-color: #3e4042;
+  color: #b0b3b8;
+}
+body.body--dark .month-chip.is-active {
+  background-color: var(--q-primary);
+  border-color: var(--q-primary);
+  color: #18191a;
+}
+body.body--dark .summary-top-divider,
+body.body--dark .tx-entry {
+  border-color: #3a3b3c;
+}
+body.body--dark .tx-kid-tag {
+  background-color: color-mix(in srgb, var(--q-primary) 18%, #242526);
+}
+</style>

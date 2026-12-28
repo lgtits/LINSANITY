@@ -19,6 +19,7 @@ const routes = [
       { path: 'tuition/rates',      component: () => import('pages/TuitionRatesPage.vue') },
       { path: 'tuition/attendance', component: () => import('pages/AttendancePage.vue') },
       { path: 'broadcast',           component: () => import('pages/BroadcastPage.vue') },
+      { path: 'broadcast/friends',   component: () => import('pages/LineFriendsPage.vue') },
       { path: 'broadcast/history',   component: () => import('pages/BroadcastHistoryPage.vue') },
       { path: 'broadcast/templates', component: () => import('pages/BroadcastTemplatesPage.vue') }
     ]

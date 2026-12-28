@@ -2,116 +2,207 @@
   <q-page padding>
     <q-inner-loading :showing="loading" label="載入中..." />
 
-    <!-- Tabs -->
-    <q-tabs v-model="tab" dense align="left" active-color="primary" indicator-color="primary" class="q-mb-sm">
-      <q-tab name="students" icon="school" label="封存學生" />
-      <q-tab name="parents" icon="family_restroom" label="封存家長" />
-    </q-tabs>
-    <q-separator class="q-mb-md" />
-
-    <!-- 搜尋 + 計數 -->
-    <div class="row q-col-gutter-sm q-mb-md">
-      <div class="col-12 col-sm-6">
-        <q-input v-model="search" placeholder="搜尋姓名..." outlined dense clearable>
-          <template #prepend><q-icon name="search" /></template>
-        </q-input>
-      </div>
-      <div class="col-12 col-sm-6 row items-center justify-end">
-        <span class="text-body2 text-grey-7">共 {{ filtered.length }} 筆</span>
+    <!-- ══ 第一列：柔和工具列卡片 ══ -->
+    <div class="page-toolbar q-mb-md">
+      <div class="toolbar-left">
+        <span class="toolbar-title">封存記錄</span>
+        <span class="status-pill">
+          <span class="status-dot" />
+          學生 {{ students.length }} · 家長 {{ parents.length }}
+        </span>
       </div>
     </div>
 
-    <q-tab-panels v-model="tab" animated keep-alive>
+    <!-- ══ 第二列：分頁 Tab ══ -->
+    <q-tabs
+      v-model="tab"
+      dense
+      align="left"
+      active-color="primary"
+      indicator-color="primary"
+      narrow-indicator
+      class="page-tabs q-mb-md"
+    >
+      <q-tab name="students" no-caps>
+        <div class="row items-center no-wrap q-gutter-xs">
+          <q-icon name="school" size="17px" />
+          <span>封存學生</span>
+          <q-badge
+            :color="tab === 'students' ? 'primary' : 'grey-5'"
+            text-color="white"
+            rounded
+            style="font-size: 11px"
+          >
+            {{ students.length }}
+          </q-badge>
+        </div>
+      </q-tab>
+      <q-tab name="parents" no-caps>
+        <div class="row items-center no-wrap q-gutter-xs">
+          <q-icon name="family_restroom" size="17px" />
+          <span>封存家長</span>
+          <q-badge
+            :color="tab === 'parents' ? 'primary' : 'grey-5'"
+            text-color="white"
+            rounded
+            style="font-size: 11px"
+          >
+            {{ parents.length }}
+          </q-badge>
+        </div>
+      </q-tab>
+    </q-tabs>
+
+    <!-- 搜尋膠囊列 -->
+    <div class="page-filterbar q-mb-sm">
+      <div class="filter-search-box" :class="{ 'is-filled': !!search }">
+        <q-icon name="search" size="16px" class="filter-search-icon" />
+        <input
+          v-model="search"
+          type="text"
+          :placeholder="tab === 'students' ? '搜尋學生姓名...' : '搜尋家長姓名或電話...'"
+          class="filter-search-input"
+        />
+        <q-icon
+          v-if="search"
+          name="close"
+          size="14px"
+          class="filter-clear-icon"
+          @click="search = ''"
+        />
+      </div>
+      <span class="filter-count">共 {{ filtered.length }} 筆</span>
+    </div>
+
+    <q-tab-panels v-model="tab" animated keep-alive class="bg-transparent">
 
       <!-- ══════ 封存學生 ══════ -->
       <q-tab-panel name="students" class="q-pa-none">
-        <template v-if="$q.screen.lt.md">
-          <q-card v-for="s in filteredStudents" :key="s.id" class="q-mb-sm" flat bordered>
-            <q-card-section class="q-pb-xs">
-              <div class="row items-start no-wrap">
-                <div class="col">
-                  <div class="text-subtitle1 text-weight-bold">{{ s.name }}</div>
-                  <div class="text-body2 text-grey-7">
-                    {{ gradeText(s.grade) }}・{{ s.parentName }}・{{ s.phone }}
-                  </div>
-                  <div v-if="s.notes" class="text-body2 q-mt-xs">{{ s.notes }}</div>
-                </div>
-              </div>
-            </q-card-section>
-            <q-separator />
-            <q-card-actions class="q-px-md q-py-xs">
+        <div v-if="!loading && !filteredStudents.length" class="empty-state-box">
+          <q-icon name="archive" size="52px" class="q-mb-sm text-grey-5" />
+          <div class="text-subtitle1 text-grey-7">
+            {{ students.length ? '沒有符合條件的封存學生' : '沒有封存的學生' }}
+          </div>
+        </div>
+
+        <template v-else-if="$q.screen.lt.md">
+          <div v-for="s in filteredStudents" :key="s.id" class="data-mobile-card q-mb-sm">
+            <div class="row items-center q-gutter-xs q-mb-xs">
+              <span class="text-subtitle2 text-weight-bold">{{ s.name }}</span>
+              <span class="grade-tag">{{ gradeText(s.grade) }}</span>
+            </div>
+            <div class="text-body2 text-grey-7">
+              <q-icon name="person" size="14px" class="q-mr-xs" />{{ s.parentName || '—' }}
+              <q-icon name="phone" size="14px" class="q-ml-sm q-mr-xs" />{{ s.phone || '—' }}
+            </div>
+            <div v-if="s.notes" class="text-body2 text-grey-6 q-mt-xs" style="font-size: 12.5px">
+              {{ s.notes }}
+            </div>
+            <div class="data-card-footer">
               <q-space />
-              <q-btn flat dense icon="unarchive" label="恢復" color="primary" size="sm"
-                @click="confirmRestoreStudent(s)" />
-              <q-btn flat dense icon="delete" label="移至刪除" color="negative" size="sm"
-                @click="confirmMoveStudentToDeleted(s)" />
-            </q-card-actions>
-          </q-card>
+              <q-btn unelevated no-caps dense icon="unarchive" label="恢復" class="card-action-btn card-action-btn--primary" @click="confirmRestoreStudent(s)" />
+              <q-btn unelevated no-caps dense icon="delete_outline" label="移至刪除" class="card-action-btn card-action-btn--danger" @click="confirmMoveStudentToDeleted(s)" />
+            </div>
+          </div>
         </template>
 
-        <q-table v-else :rows="filteredStudents" :columns="studentColumns" row-key="id"
-          flat bordered :rows-per-page-options="[20, 50, 0]" rows-per-page-label="每頁筆數">
-          <template #body-cell-grade="props">
-            <q-td :props="props">{{ gradeText(props.row.grade) }}</q-td>
-          </template>
-          <template #body-cell-actions="props">
-            <q-td :props="props" class="text-center">
-              <q-btn flat dense round icon="unarchive" color="primary" size="sm"
-                @click="confirmRestoreStudent(props.row)">
-                <q-tooltip>恢復為在籍學生</q-tooltip>
-              </q-btn>
-              <q-btn flat dense round icon="delete" color="negative" size="sm" class="q-ml-xs"
-                @click="confirmMoveStudentToDeleted(props.row)">
-                <q-tooltip>移至刪除記錄</q-tooltip>
-              </q-btn>
-            </q-td>
-          </template>
-        </q-table>
-
-        <div v-if="!loading && !filteredStudents.length" class="text-center text-grey q-pa-xl">
-          <q-icon name="archive" size="56px" class="q-mb-sm" /><br>沒有封存的學生
+        <div v-else class="data-table-wrap">
+          <q-table
+            :rows="filteredStudents"
+            :columns="studentColumns"
+            row-key="id"
+            flat
+            :rows-per-page-options="[20, 50, 0]"
+            rows-per-page-label="每頁筆數"
+          >
+            <template #body-cell-grade="props">
+              <q-td :props="props">
+                <span class="grade-tag">{{ gradeText(props.row.grade) }}</span>
+              </q-td>
+            </template>
+            <template #body-cell-name="props">
+              <q-td :props="props">
+                <span class="text-weight-bold">{{ props.row.name }}</span>
+              </q-td>
+            </template>
+            <template #body-cell-notes="props">
+              <q-td :props="props">
+                <span v-if="props.row.notes" class="text-grey-7">{{ props.row.notes }}</span>
+                <span v-else class="text-grey-4">—</span>
+              </q-td>
+            </template>
+            <template #body-cell-actions="props">
+              <q-td :props="props" class="text-right">
+                <div class="row items-center justify-end no-wrap q-gutter-xs">
+                  <q-btn flat dense round size="sm" icon="unarchive" class="row-icon-btn row-icon-btn--accent" @click="confirmRestoreStudent(props.row)">
+                    <q-tooltip>恢復為在籍學生</q-tooltip>
+                  </q-btn>
+                  <q-btn flat dense round size="sm" icon="delete_outline" class="row-icon-btn row-icon-btn--danger" @click="confirmMoveStudentToDeleted(props.row)">
+                    <q-tooltip>移至刪除記錄</q-tooltip>
+                  </q-btn>
+                </div>
+              </q-td>
+            </template>
+          </q-table>
         </div>
       </q-tab-panel>
 
       <!-- ══════ 封存家長 ══════ -->
       <q-tab-panel name="parents" class="q-pa-none">
-        <template v-if="$q.screen.lt.md">
-          <q-card v-for="p in filteredParents" :key="p.id" class="q-mb-sm" flat bordered>
-            <q-card-section class="q-pb-xs">
-              <div class="text-subtitle1 text-weight-bold">{{ p.name }}</div>
-              <div class="text-body2 text-grey-7">
-                <q-icon name="phone" size="14px" class="q-mr-xs" />{{ p.phone || '—' }}
-              </div>
-            </q-card-section>
-            <q-separator />
-            <q-card-actions class="q-px-md q-py-xs">
+        <div v-if="!loading && !filteredParents.length" class="empty-state-box">
+          <q-icon name="archive" size="52px" class="q-mb-sm text-grey-5" />
+          <div class="text-subtitle1 text-grey-7">
+            {{ parents.length ? '沒有符合條件的封存家長' : '沒有封存的家長' }}
+          </div>
+        </div>
+
+        <template v-else-if="$q.screen.lt.md">
+          <div v-for="p in filteredParents" :key="p.id" class="data-mobile-card q-mb-sm">
+            <div class="text-subtitle2 text-weight-bold">{{ p.name }}</div>
+            <div class="text-body2 text-grey-7 q-mt-xs">
+              <q-icon name="phone" size="14px" class="q-mr-xs" />{{ p.phone || '—' }}
+            </div>
+            <div class="data-card-footer">
               <q-space />
-              <q-btn flat dense icon="unarchive" label="恢復" color="primary" size="sm"
-                @click="confirmRestoreParent(p)" />
-              <q-btn flat dense icon="delete" label="移至刪除" color="negative" size="sm"
-                @click="confirmMoveParentToDeleted(p)" />
-            </q-card-actions>
-          </q-card>
+              <q-btn unelevated no-caps dense icon="unarchive" label="恢復" class="card-action-btn card-action-btn--primary" @click="confirmRestoreParent(p)" />
+              <q-btn unelevated no-caps dense icon="delete_outline" label="移至刪除" class="card-action-btn card-action-btn--danger" @click="confirmMoveParentToDeleted(p)" />
+            </div>
+          </div>
         </template>
 
-        <q-table v-else :rows="filteredParents" :columns="parentColumns" row-key="id"
-          flat bordered :rows-per-page-options="[20, 50, 0]" rows-per-page-label="每頁筆數">
-          <template #body-cell-actions="props">
-            <q-td :props="props" class="text-center">
-              <q-btn flat dense round icon="unarchive" color="primary" size="sm"
-                @click="confirmRestoreParent(props.row)">
-                <q-tooltip>恢復家長</q-tooltip>
-              </q-btn>
-              <q-btn flat dense round icon="delete" color="negative" size="sm" class="q-ml-xs"
-                @click="confirmMoveParentToDeleted(props.row)">
-                <q-tooltip>移至刪除記錄</q-tooltip>
-              </q-btn>
-            </q-td>
-          </template>
-        </q-table>
-
-        <div v-if="!loading && !filteredParents.length" class="text-center text-grey q-pa-xl">
-          <q-icon name="archive" size="56px" class="q-mb-sm" /><br>沒有封存的家長
+        <div v-else class="data-table-wrap">
+          <q-table
+            :rows="filteredParents"
+            :columns="parentColumns"
+            row-key="id"
+            flat
+            :rows-per-page-options="[20, 50, 0]"
+            rows-per-page-label="每頁筆數"
+          >
+            <template #body-cell-name="props">
+              <q-td :props="props">
+                <span class="text-weight-bold">{{ props.row.name }}</span>
+              </q-td>
+            </template>
+            <template #body-cell-phone="props">
+              <q-td :props="props">
+                <span v-if="props.row.phone" class="text-grey-8">{{ props.row.phone }}</span>
+                <span v-else class="text-grey-4">—</span>
+              </q-td>
+            </template>
+            <template #body-cell-actions="props">
+              <q-td :props="props" class="text-right">
+                <div class="row items-center justify-end no-wrap q-gutter-xs">
+                  <q-btn flat dense round size="sm" icon="unarchive" class="row-icon-btn row-icon-btn--accent" @click="confirmRestoreParent(props.row)">
+                    <q-tooltip>恢復家長</q-tooltip>
+                  </q-btn>
+                  <q-btn flat dense round size="sm" icon="delete_outline" class="row-icon-btn row-icon-btn--danger" @click="confirmMoveParentToDeleted(props.row)">
+                    <q-tooltip>移至刪除記錄</q-tooltip>
+                  </q-btn>
+                </div>
+              </q-td>
+            </template>
+          </q-table>
         </div>
       </q-tab-panel>
 
@@ -143,13 +234,13 @@ const studentColumns = [
   { name: 'parentName', label: '家長', field: 'parentName', align: 'left' },
   { name: 'phone',      label: '電話', field: 'phone',      align: 'left' },
   { name: 'notes',      label: '備註', field: 'notes',      align: 'left' },
-  { name: 'actions',   label: '操作', field: 'actions',    align: 'center' }
+  { name: 'actions',   label: '操作', field: 'actions',    align: 'right', style: 'width: 110px' }
 ]
 
 const parentColumns = [
   { name: 'name',    label: '姓名', field: 'name',  align: 'left', sortable: true },
   { name: 'phone',   label: '電話', field: 'phone', align: 'left' },
-  { name: 'actions', label: '操作', field: 'actions', align: 'center' }
+  { name: 'actions', label: '操作', field: 'actions', align: 'right', style: 'width: 110px' }
 ]
 
 const filteredStudents = computed(() => {
@@ -241,3 +332,201 @@ function confirmMoveParentToDeleted(p) {
   })
 }
 </script>
+
+<style scoped>
+/* ── 柔和工具列卡片（統一設計稿 A）── */
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: #f8f9fb;
+  border: 1px solid #e6e8ec;
+}
+.toolbar-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.toolbar-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #26292e;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #eceff3;
+  color: #5f6672;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--q-primary);
+}
+.page-tabs {
+  border-bottom: 1px solid #e6e8ec;
+}
+
+/* ── 精簡搜尋膠囊列 ── */
+.page-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.filter-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  width: 240px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background-color: #f4f6f8;
+  border: 1px solid #e2e5ea;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.filter-search-box:focus-within {
+  background-color: #ffffff;
+  border-color: var(--q-primary);
+}
+.filter-search-box.is-filled {
+  background-color: #ffffff;
+  border-color: color-mix(in srgb, var(--q-primary) 55%, #dfe3e8);
+}
+.filter-search-icon {
+  color: #8c95a3;
+  flex-shrink: 0;
+}
+.filter-search-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  color: #26292e;
+}
+.filter-search-input::placeholder {
+  color: #9aa2af;
+}
+.filter-clear-icon {
+  color: #8c95a3;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 50%;
+  padding: 1px;
+}
+.filter-clear-icon:hover {
+  color: #3c424d;
+  background-color: rgba(0, 0, 0, 0.06);
+}
+.filter-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5f6672;
+}
+@media (max-width: 600px) {
+  .filter-search-box {
+    width: 100%;
+  }
+}
+
+/* ── 表格與手機卡片 ── */
+.data-table-wrap {
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+.data-table-wrap :deep(thead th) {
+  background-color: #f8f9fb;
+  color: #5f6672;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+.data-mobile-card {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+.data-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed #e6e8ec;
+}
+.grade-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #f0f2f5;
+  color: #4b525e;
+  white-space: nowrap;
+}
+.card-action-btn {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #eaedf2;
+  color: #3c424d;
+}
+.card-action-btn :deep(.q-icon) {
+  font-size: 14px;
+  margin-right: 3px;
+}
+.card-action-btn--primary {
+  background-color: color-mix(in srgb, var(--q-primary) 12%, white);
+  color: var(--q-primary);
+}
+.card-action-btn--danger {
+  background-color: #ffebee;
+  color: #c62828;
+}
+.row-icon-btn {
+  color: #6b7280;
+}
+.row-icon-btn:hover {
+  color: var(--q-primary);
+  background-color: #eaedf2;
+}
+.row-icon-btn--accent {
+  color: var(--q-primary);
+}
+.row-icon-btn--accent:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 12%, transparent);
+}
+.row-icon-btn--danger:hover {
+  color: #c62828;
+  background-color: rgba(198, 40, 40, 0.1);
+}
+.empty-state-box {
+  text-align: center;
+  padding: 48px 16px;
+  border: 1px dashed #dfe3e8;
+  border-radius: 10px;
+  background-color: #fafbfc;
+}
+</style>

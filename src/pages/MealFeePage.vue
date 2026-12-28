@@ -2,206 +2,412 @@
   <q-page padding>
     <q-inner-loading :showing="loading" label="載入中..." />
 
-    <q-tabs v-model="recordTab" align="left" indicator-color="primary" active-color="primary"
-      class="q-mb-md" dense>
-      <q-tab name="today"   icon="today"   label="今日" />
-      <q-tab name="history" icon="history" label="歷史" />
+    <!-- ══ 第一列：柔和工具列卡片 ══ -->
+    <div class="page-toolbar q-mb-md">
+      <div class="toolbar-left">
+        <span class="toolbar-title">餐費記錄</span>
+        <span v-if="recordTab === 'today'" class="status-pill">
+          <span class="status-dot" />
+          {{ todayStr }}（{{ todayWeekday }}）· {{ todayPeopleText }} · 共 ${{ todayTotal }}
+        </span>
+        <span v-else class="status-pill">
+          <span class="status-dot" />
+          共 {{ historyRecords.length }} 筆
+        </span>
+      </div>
+
+      <div class="toolbar-actions">
+        <q-btn
+          v-if="recordTab === 'today'"
+          unelevated
+          no-caps
+          color="primary"
+          icon="content_copy"
+          label="複製全班通知"
+          class="toolbar-btn-primary"
+          :disable="!todayStudentCount"
+          @click="copyAllNotification"
+        />
+        <q-btn
+          v-if="recordTab === 'today'"
+          unelevated
+          no-caps
+          icon="file_download"
+          label="匯出"
+          class="toolbar-btn-secondary"
+          :disable="!todayRecords.length"
+          @click="exportTodayExcel"
+        >
+          <q-tooltip>匯出今日點餐為 Excel</q-tooltip>
+        </q-btn>
+        <q-btn
+          v-else
+          unelevated
+          no-caps
+          icon="file_download"
+          label="匯出"
+          class="toolbar-btn-secondary"
+          :disable="!historyRecords.length"
+          @click="exportHistoryExcel"
+        >
+          <q-tooltip>匯出篩選結果為 Excel</q-tooltip>
+        </q-btn>
+      </div>
+    </div>
+
+    <!-- ══ 第二列：分頁 Tab ══ -->
+    <q-tabs
+      v-model="recordTab"
+      dense
+      align="left"
+      active-color="primary"
+      indicator-color="primary"
+      narrow-indicator
+      class="page-tabs q-mb-md"
+    >
+      <q-tab name="today" no-caps>
+        <div class="row items-center no-wrap q-gutter-xs">
+          <q-icon name="today" size="17px" />
+          <span>今日</span>
+          <q-badge
+            :color="recordTab === 'today' ? 'primary' : 'grey-5'"
+            text-color="white"
+            rounded
+            style="font-size: 11px"
+          >
+            {{ todayRecords.length }}
+          </q-badge>
+        </div>
+      </q-tab>
+      <q-tab name="history" no-caps>
+        <div class="row items-center no-wrap q-gutter-xs">
+          <q-icon name="history" size="17px" />
+          <span>歷史</span>
+          <q-badge
+            v-if="historyLoaded"
+            :color="recordTab === 'history' ? 'primary' : 'grey-5'"
+            text-color="white"
+            rounded
+            style="font-size: 11px"
+          >
+            {{ historyRecords.length }}
+          </q-badge>
+        </div>
+      </q-tab>
     </q-tabs>
 
-    <q-tab-panels v-model="recordTab" animated>
+    <q-tab-panels v-model="recordTab" animated class="bg-transparent">
 
       <!-- ══════ 今日 tab ══════ -->
       <q-tab-panel name="today" class="q-pa-none">
-        <q-card flat bordered class="q-mb-md">
-          <q-card-section class="q-py-sm">
-            <div class="row items-center">
-              <div class="col">
-                <div class="text-subtitle2 text-weight-bold">
-                  {{ todayStr }}（{{ todayWeekday }}）
-                </div>
-                <div class="text-body2 text-grey-6">
-                  {{ todayPeopleText }}・共 ${{ todayTotal }}
+        <div v-if="todayRecords.length" class="expansion-list-wrap">
+          <q-list separator>
+            <q-expansion-item
+              v-for="record in todayRecords"
+              :key="record.key"
+              expand-separator
+            >
+              <template #header>
+                <q-item-section>
+                  <q-item-label class="row items-center q-gutter-xs">
+                    <span class="text-weight-bold">{{ record.displayName }}</span>
+                    <span v-if="record.isStaff" class="staff-pill">老師</span>
+                    <span v-else class="grade-tag">{{ record.grade }}年級</span>
+                  </q-item-label>
+                  <q-item-label caption class="q-mt-xs">
+                    {{ record.orders.length }} 筆訂單 · {{ record.orders.map(o => o.restaurantName).join('、') }}
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <div class="row items-center no-wrap q-gutter-xs">
+                    <span class="text-subtitle2 text-primary text-weight-bold">${{ record.totalAmount }}</span>
+                    <q-btn
+                      v-if="!record.isStaff"
+                      flat
+                      round
+                      dense
+                      size="sm"
+                      icon="content_copy"
+                      class="row-icon-btn"
+                      @click.stop="copyOneStudentNotification(record)"
+                    >
+                      <q-tooltip>複製此學生通知</q-tooltip>
+                    </q-btn>
+                  </div>
+                </q-item-section>
+              </template>
+
+              <div class="expansion-detail-body">
+                <div v-for="order in record.orders" :key="order.id" class="order-detail-block">
+                  <div class="row items-center q-mb-xs">
+                    <q-icon name="restaurant" color="primary" size="16px" class="q-mr-xs" />
+                    <span class="text-weight-bold text-body2">{{ order.restaurantName }}</span>
+                    <span class="text-caption text-grey-6 q-ml-xs">${{ order.total }}</span>
+                    <q-space />
+                    <q-btn
+                      flat
+                      dense
+                      round
+                      size="xs"
+                      icon="delete_outline"
+                      class="row-icon-btn row-icon-btn--danger"
+                      @click="confirmDeleteOrder(order)"
+                    >
+                      <q-tooltip>刪除此餐廳訂單</q-tooltip>
+                    </q-btn>
+                  </div>
+                  <div
+                    v-for="item in order.items"
+                    :key="item.itemId"
+                    class="row items-center q-pl-md q-py-xs"
+                  >
+                    <span class="item-dot q-mr-sm" />
+                    <span class="col text-body2">
+                      {{ item.menuItemName }}
+                      <span v-if="item.qty > 1" class="text-primary text-weight-bold"> ×{{ item.qty }}</span>
+                    </span>
+                    <span class="text-primary text-weight-bold q-mr-xs">${{ item.price * (item.qty || 1) }}</span>
+                    <q-btn
+                      flat
+                      round
+                      dense
+                      size="xs"
+                      icon="close"
+                      class="row-icon-btn row-icon-btn--danger"
+                      @click="confirmDeleteItem(order, item)"
+                    >
+                      <q-tooltip>刪除此餐點</q-tooltip>
+                    </q-btn>
+                  </div>
                 </div>
               </div>
-              <div class="col-auto row q-gutter-xs">
-                <q-btn outline icon="content_copy" label="複製全班通知" color="primary" size="sm"
-                  :disable="!todayStudentCount" @click="copyAllNotification" />
-                <q-btn outline icon="file_download" label="匯出 Excel" color="positive" size="sm"
-                  :disable="!todayRecords.length" @click="exportTodayExcel" />
-              </div>
-            </div>
-          </q-card-section>
-        </q-card>
+            </q-expansion-item>
+          </q-list>
+        </div>
 
-        <q-list v-if="todayRecords.length" bordered separator class="rounded-borders overflow-hidden">
-          <q-expansion-item
-            v-for="record in todayRecords"
-            :key="record.key"
-            expand-separator
-          >
-            <template #header>
-              <q-item-section>
-                <q-item-label class="text-weight-bold">
-                  {{ record.displayName }}
-                  <q-badge v-if="record.isStaff" color="teal" class="q-ml-xs">老師</q-badge>
-                  <span v-else class="text-body2 text-grey-6 q-ml-xs">{{ record.grade }}年級</span>
-                </q-item-label>
-                <q-item-label caption>
-                  {{ record.orders.length }} 筆訂單・{{ record.orders.map(o => o.restaurantName).join('、') }}
-                </q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <div class="row items-center q-gutter-xs">
-                  <span class="text-subtitle2 text-primary text-weight-bold">${{ record.totalAmount }}</span>
-                  <q-btn v-if="!record.isStaff" flat round dense icon="content_copy" color="grey-6" size="sm"
-                    @click.stop="copyOneStudentNotification(record)">
-                    <q-tooltip>複製此學生通知</q-tooltip>
-                  </q-btn>
-                </div>
-              </q-item-section>
-            </template>
-
-            <div class="bg-subtle">
-              <div v-for="order in record.orders" :key="order.id" class="q-pa-sm q-mb-xs">
-                <div class="row items-center q-mb-xs">
-                  <q-icon name="restaurant" color="primary" size="sm" class="q-mr-xs" />
-                  <span class="text-weight-bold text-body2">{{ order.restaurantName }}</span>
-                  <span class="text-body2 text-grey-6 q-ml-xs">${{ order.total }}</span>
-                  <q-space />
-                  <q-btn flat dense round icon="delete" color="negative" size="xs"
-                    @click="confirmDeleteOrder(order)">
-                    <q-tooltip>刪除此餐廳訂單</q-tooltip>
-                  </q-btn>
-                </div>
-                <div v-for="item in order.items" :key="item.itemId"
-                  class="row items-center q-pl-md q-mb-xs">
-                  <q-icon name="fiber_manual_record" size="8px" color="grey-5" class="q-mr-sm" />
-                  <span class="col text-body2">
-                    {{ item.menuItemName }}
-                    <span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span>
-                  </span>
-                  <span class="text-primary text-weight-bold q-mr-sm">${{ item.price * (item.qty || 1) }}</span>
-                  <q-btn flat round dense icon="close" size="xs" color="grey-6"
-                    @click="confirmDeleteItem(order, item)">
-                    <q-tooltip>刪除此餐點</q-tooltip>
-                  </q-btn>
-                </div>
-              </div>
-            </div>
-          </q-expansion-item>
-        </q-list>
-
-        <div v-else class="text-center text-grey q-pa-xl">
-          <q-icon name="restaurant_menu" size="56px" class="q-mb-sm" /><br>今日尚無點餐記錄
+        <div v-else-if="!loading" class="empty-state-box">
+          <q-icon name="restaurant_menu" size="52px" class="q-mb-sm text-grey-5" />
+          <div class="text-subtitle1 text-grey-7">今日尚無點餐記錄</div>
         </div>
       </q-tab-panel>
 
       <!-- ══════ 歷史 tab ══════ -->
       <q-tab-panel name="history" class="q-pa-none">
-        <q-card flat bordered class="q-mb-md">
-          <q-card-section class="q-pa-sm">
-            <div class="row q-col-gutter-xs items-end">
-              <div class="col-12 col-sm-3">
-                <q-input v-model="orderSearch" label="搜尋姓名" outlined dense clearable>
-                  <template #prepend><q-icon name="search" size="sm" /></template>
-                </q-input>
-              </div>
-              <div class="col-6 col-sm-2">
-                <q-select v-model="orderGrade" :options="gradeFilterOptions" label="身分 / 年級"
-                  outlined dense emit-value map-options clearable />
-              </div>
-              <div class="col-6 col-sm-2">
-                <q-input v-model="orderDateFrom" type="date" label="從" outlined dense />
-              </div>
-              <div class="col-6 col-sm-2">
-                <q-input v-model="orderDateTo" type="date" label="至" outlined dense />
-              </div>
-              <div class="col-6 col-sm-3">
-                <q-select v-model="orderSort" :options="sortOptions" label="排序"
-                  outlined dense emit-value map-options />
-              </div>
+        <!-- 精簡膠囊篩選列 -->
+        <div class="page-filterbar q-mb-sm">
+          <div class="filter-controls">
+            <!-- 搜尋姓名 -->
+            <div class="filter-search-box" :class="{ 'is-filled': !!orderSearch }">
+              <q-icon name="search" size="16px" class="filter-search-icon" />
+              <input
+                v-model="orderSearch"
+                type="text"
+                placeholder="搜尋姓名..."
+                class="filter-search-input"
+              />
+              <q-icon
+                v-if="orderSearch"
+                name="close"
+                size="14px"
+                class="filter-clear-icon"
+                @click="orderSearch = ''"
+              />
             </div>
-          </q-card-section>
-        </q-card>
 
-        <div class="row items-center q-mb-sm">
-          <span class="text-body2 text-grey-6">{{ historyRecords.length }} 筆</span>
-          <q-space />
-          <q-btn flat dense icon="file_download" label="匯出篩選結果" color="positive" size="sm"
-            :disable="!historyRecords.length" @click="exportHistoryExcel" />
+            <!-- 身分 / 年級膠囊 -->
+            <button
+              type="button"
+              class="filter-pill"
+              :class="{ 'is-active': orderGrade !== null }"
+            >
+              <q-icon name="school" size="14px" class="filter-pill-icon" />
+              <span>{{ currentGradeLabel }}</span>
+              <q-icon
+                v-if="orderGrade !== null"
+                name="close"
+                size="13px"
+                class="filter-pill-clear"
+                @click.stop="orderGrade = null"
+              />
+              <q-icon v-else name="expand_more" size="15px" class="filter-pill-arrow" />
+              <q-menu auto-close>
+                <q-list dense style="min-width: 130px">
+                  <q-item
+                    v-for="opt in gradeFilterOptions"
+                    :key="String(opt.value)"
+                    clickable
+                    :active="orderGrade === opt.value"
+                    @click="orderGrade = opt.value"
+                  >
+                    <q-item-section>{{ opt.label }}</q-item-section>
+                  </q-item>
+                </q-list>
+              </q-menu>
+            </button>
+
+            <!-- 日期從 -->
+            <div class="filter-date-box" :class="{ 'is-filled': !!orderDateFrom }">
+              <span class="filter-date-label">從</span>
+              <input v-model="orderDateFrom" type="date" class="filter-date-input" />
+              <q-icon
+                v-if="orderDateFrom"
+                name="close"
+                size="13px"
+                class="filter-clear-icon"
+                @click="orderDateFrom = ''"
+              />
+            </div>
+
+            <!-- 日期至 -->
+            <div class="filter-date-box" :class="{ 'is-filled': !!orderDateTo }">
+              <span class="filter-date-label">至</span>
+              <input v-model="orderDateTo" type="date" class="filter-date-input" />
+              <q-icon
+                v-if="orderDateTo"
+                name="close"
+                size="13px"
+                class="filter-clear-icon"
+                @click="orderDateTo = ''"
+              />
+            </div>
+
+            <!-- 排序膠囊 -->
+            <button type="button" class="filter-pill">
+              <q-icon name="sort" size="14px" class="filter-pill-icon" />
+              <span>{{ currentSortLabel }}</span>
+              <q-icon name="expand_more" size="15px" class="filter-pill-arrow" />
+              <q-menu auto-close>
+                <q-list dense style="min-width: 140px">
+                  <q-item
+                    v-for="opt in sortOptions"
+                    :key="opt.value"
+                    clickable
+                    :active="orderSort === opt.value"
+                    @click="orderSort = opt.value"
+                  >
+                    <q-item-section>{{ opt.label }}</q-item-section>
+                  </q-item>
+                </q-list>
+              </q-menu>
+            </button>
+
+            <!-- 一鍵清除 -->
+            <button
+              v-if="hasHistoryFilter"
+              type="button"
+              class="filter-reset-btn"
+              @click="resetHistoryFilters"
+            >
+              清除篩選
+            </button>
+          </div>
+
+          <span class="filter-count">{{ historyRecords.length }} 筆</span>
         </div>
 
-        <q-list v-if="historyRecords.length" bordered separator class="rounded-borders overflow-hidden">
-          <q-expansion-item
-            v-for="record in pagedHistoryRecords"
-            :key="record.key"
-            expand-separator
-          >
-            <template #header>
-              <q-item-section>
-                <q-item-label class="text-weight-bold">
-                  {{ record.displayName }}
-                  <q-badge v-if="record.isStaff" color="teal" class="q-ml-xs">老師</q-badge>
-                  <span v-else class="text-body2 text-grey-6 q-ml-xs">{{ record.grade }}年級</span>
-                </q-item-label>
-                <q-item-label caption>
-                  {{ record.date }} ・ {{ record.orders.map(o => o.restaurantName).join('、') }}
-                </q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <span class="text-subtitle2 text-primary text-weight-bold">${{ record.totalAmount }}</span>
-              </q-item-section>
-            </template>
+        <div v-if="historyRecords.length" class="expansion-list-wrap">
+          <q-list separator>
+            <q-expansion-item
+              v-for="record in pagedHistoryRecords"
+              :key="record.key"
+              expand-separator
+            >
+              <template #header>
+                <q-item-section>
+                  <q-item-label class="row items-center q-gutter-xs">
+                    <span class="text-weight-bold">{{ record.displayName }}</span>
+                    <span v-if="record.isStaff" class="staff-pill">老師</span>
+                    <span v-else class="grade-tag">{{ record.grade }}年級</span>
+                  </q-item-label>
+                  <q-item-label caption class="q-mt-xs">
+                    {{ record.date }} · {{ record.orders.map(o => o.restaurantName).join('、') }}
+                  </q-item-label>
+                </q-item-section>
+                <q-item-section side>
+                  <span class="text-subtitle2 text-primary text-weight-bold">${{ record.totalAmount }}</span>
+                </q-item-section>
+              </template>
 
-            <div class="bg-subtle">
-              <div v-for="order in record.orders" :key="order.id" class="q-pa-sm q-mb-xs">
-                <div class="row items-center q-mb-xs">
-                  <q-icon name="restaurant" color="primary" size="sm" class="q-mr-xs" />
-                  <span class="text-weight-bold text-body2">{{ order.restaurantName }}</span>
-                  <span class="text-body2 text-grey-6 q-ml-xs">${{ order.total }}</span>
-                  <q-space />
-                  <q-btn flat dense round icon="delete" color="negative" size="xs"
-                    @click="confirmDeleteOrder(order)">
-                    <q-tooltip>刪除此餐廳訂單</q-tooltip>
-                  </q-btn>
-                </div>
-                <div v-for="item in order.items" :key="item.itemId"
-                  class="row items-center q-pl-md q-mb-xs">
-                  <q-icon name="fiber_manual_record" size="8px" color="grey-5" class="q-mr-sm" />
-                  <span class="col text-body2">
-                    {{ item.menuItemName }}
-                    <span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span>
-                  </span>
-                  <span class="text-primary text-weight-bold q-mr-sm">${{ item.price * (item.qty || 1) }}</span>
-                  <q-btn flat round dense icon="close" size="xs" color="grey-6"
-                    @click="confirmDeleteItem(order, item)">
-                    <q-tooltip>刪除此餐點</q-tooltip>
-                  </q-btn>
+              <div class="expansion-detail-body">
+                <div v-for="order in record.orders" :key="order.id" class="order-detail-block">
+                  <div class="row items-center q-mb-xs">
+                    <q-icon name="restaurant" color="primary" size="16px" class="q-mr-xs" />
+                    <span class="text-weight-bold text-body2">{{ order.restaurantName }}</span>
+                    <span class="text-caption text-grey-6 q-ml-xs">${{ order.total }}</span>
+                    <q-space />
+                    <q-btn
+                      flat
+                      dense
+                      round
+                      size="xs"
+                      icon="delete_outline"
+                      class="row-icon-btn row-icon-btn--danger"
+                      @click="confirmDeleteOrder(order)"
+                    >
+                      <q-tooltip>刪除此餐廳訂單</q-tooltip>
+                    </q-btn>
+                  </div>
+                  <div
+                    v-for="item in order.items"
+                    :key="item.itemId"
+                    class="row items-center q-pl-md q-py-xs"
+                  >
+                    <span class="item-dot q-mr-sm" />
+                    <span class="col text-body2">
+                      {{ item.menuItemName }}
+                      <span v-if="item.qty > 1" class="text-primary text-weight-bold"> ×{{ item.qty }}</span>
+                    </span>
+                    <span class="text-primary text-weight-bold q-mr-xs">${{ item.price * (item.qty || 1) }}</span>
+                    <q-btn
+                      flat
+                      round
+                      dense
+                      size="xs"
+                      icon="close"
+                      class="row-icon-btn row-icon-btn--danger"
+                      @click="confirmDeleteItem(order, item)"
+                    >
+                      <q-tooltip>刪除此餐點</q-tooltip>
+                    </q-btn>
+                  </div>
                 </div>
               </div>
-            </div>
-          </q-expansion-item>
-        </q-list>
+            </q-expansion-item>
+          </q-list>
+        </div>
 
-        <div class="row items-center justify-end q-gutter-sm q-mt-md">
+        <div v-if="historyRecords.length" class="row items-center justify-end q-gutter-sm q-mt-md">
           <q-pagination
             v-if="historyPageSize !== 0 && historyRecords.length > historyPageSize"
             v-model="historyPage"
             :max="historyMaxPage"
-            boundary-numbers color="primary"
+            boundary-numbers
+            color="primary"
           />
-          <q-select
-            v-model="historyPageSize"
-            :options="pageSizeOptions"
-            outlined dense emit-value map-options
-            label="每頁筆數"
-            style="width: 120px"
-          />
+          <button type="button" class="filter-pill">
+            <span>{{ currentPageSizeLabel }}</span>
+            <q-icon name="expand_more" size="15px" class="filter-pill-arrow" />
+            <q-menu auto-close>
+              <q-list dense style="min-width: 112px">
+                <q-item
+                  v-for="opt in pageSizeOptions"
+                  :key="opt.value"
+                  clickable
+                  :active="historyPageSize === opt.value"
+                  @click="historyPageSize = opt.value"
+                >
+                  <q-item-section>{{ opt.label }}</q-item-section>
+                </q-item>
+              </q-list>
+            </q-menu>
+          </button>
         </div>
 
-        <div v-if="!historyRecords.length" class="text-center text-grey q-pa-xl">
-          <q-icon name="event_note" size="48px" /><br>
-          {{ historyLoaded ? '無符合篩選的記錄' : '尚無點餐記錄' }}
+        <div v-if="!historyRecords.length" class="empty-state-box">
+          <q-icon name="event_note" size="52px" class="q-mb-sm text-grey-5" />
+          <div class="text-subtitle1 text-grey-7">
+            {{ historyLoaded ? '無符合篩選條件的記錄' : '尚無點餐記錄' }}
+          </div>
         </div>
       </q-tab-panel>
 
@@ -332,6 +538,26 @@ const sortOptions = [
   { label: '年級',           value: 'grade' },
   { label: '金額（高→低）',  value: 'total_desc' }
 ]
+
+const currentGradeLabel = computed(() => {
+  if (orderGrade.value === null) return '身分 / 年級'
+  return gradeFilterOptions.find(o => o.value === orderGrade.value)?.label || '身分 / 年級'
+})
+const currentSortLabel = computed(() =>
+  sortOptions.find(o => o.value === orderSort.value)?.label || '排序'
+)
+const currentPageSizeLabel = computed(() =>
+  pageSizeOptions.find(o => o.value === historyPageSize.value)?.label || '20 筆/頁'
+)
+const hasHistoryFilter = computed(() =>
+  Boolean(orderSearch.value?.trim() || orderGrade.value !== null || orderDateFrom.value || orderDateTo.value)
+)
+function resetHistoryFilters() {
+  orderSearch.value = ''
+  orderGrade.value = null
+  orderDateFrom.value = ''
+  orderDateTo.value = ''
+}
 
 const historyRecords = computed(() => {
   let recs = groupByPerson(historyOrders.value)
@@ -565,3 +791,338 @@ function writeExcel(data, colWidths, sheetName, fileName) {
 
 function today() { return localDate() }
 </script>
+
+<style scoped>
+/* ── 柔和工具列卡片（統一設計稿 A）── */
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: #f8f9fb;
+  border: 1px solid #e6e8ec;
+}
+.toolbar-left,
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.toolbar-title {
+  font-size: 15px;
+  font-weight: 700;
+  color: #26292e;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #eceff3;
+  color: #5f6672;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--q-primary);
+}
+.toolbar-btn-secondary {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background-color: #eaedf2;
+  color: #3c424d;
+  transition: background-color 0.15s ease;
+}
+.toolbar-btn-secondary:hover {
+  background-color: #dfe4ec;
+}
+.toolbar-btn-primary {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.toolbar-btn-secondary :deep(.q-icon),
+.toolbar-btn-primary :deep(.q-icon) {
+  font-size: 16px;
+  margin-right: 4px;
+}
+.page-tabs {
+  border-bottom: 1px solid #e6e8ec;
+}
+
+/* ── 精簡膠囊篩選列 ── */
+.page-filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.filter-search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  width: 190px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background-color: #f4f6f8;
+  border: 1px solid #e2e5ea;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.filter-search-box:focus-within {
+  background-color: #ffffff;
+  border-color: var(--q-primary);
+}
+.filter-search-box.is-filled {
+  background-color: #ffffff;
+  border-color: color-mix(in srgb, var(--q-primary) 55%, #dfe3e8);
+}
+.filter-search-icon {
+  color: #8c95a3;
+  flex-shrink: 0;
+}
+.filter-search-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+  color: #26292e;
+}
+.filter-search-input::placeholder {
+  color: #9aa2af;
+}
+.filter-date-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 9px;
+  border-radius: 8px;
+  background-color: #f4f6f8;
+  border: 1px solid #e2e5ea;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+.filter-date-box:focus-within {
+  background-color: #ffffff;
+  border-color: var(--q-primary);
+}
+.filter-date-box.is-filled {
+  background-color: #ffffff;
+  border-color: color-mix(in srgb, var(--q-primary) 55%, #dfe3e8);
+}
+.filter-date-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: #7a828f;
+}
+.filter-date-input {
+  border: none;
+  outline: none;
+  background: transparent;
+  font-size: 12.5px;
+  color: #26292e;
+  font-family: inherit;
+}
+.filter-clear-icon {
+  color: #8c95a3;
+  cursor: pointer;
+  flex-shrink: 0;
+  border-radius: 50%;
+  padding: 1px;
+}
+.filter-clear-icon:hover {
+  color: #3c424d;
+  background-color: rgba(0, 0, 0, 0.06);
+}
+.filter-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e5ea;
+  background-color: #f4f6f8;
+  color: #4b525e;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.filter-pill:hover {
+  background-color: #eaedf2;
+  border-color: #d2d7df;
+}
+.filter-pill.is-active {
+  background-color: color-mix(in srgb, var(--q-primary) 11%, white);
+  border-color: color-mix(in srgb, var(--q-primary) 42%, white);
+  color: var(--q-primary);
+  font-weight: 600;
+}
+.filter-pill-icon {
+  opacity: 0.85;
+}
+.filter-pill-arrow {
+  opacity: 0.65;
+  margin-right: -3px;
+}
+.filter-pill-clear {
+  margin-right: -2px;
+  border-radius: 50%;
+  padding: 1px;
+}
+.filter-pill-clear:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 20%, transparent);
+}
+.filter-reset-btn {
+  border: none;
+  background: transparent;
+  color: #7a828f;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.filter-reset-btn:hover {
+  color: var(--q-primary);
+  background-color: rgba(0, 0, 0, 0.04);
+}
+.filter-count {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #5f6672;
+}
+@media (max-width: 600px) {
+  .filter-search-box {
+    width: 100%;
+  }
+}
+
+/* ── 展開列表與明細 ── */
+.expansion-list-wrap {
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+.expansion-detail-body {
+  background-color: #f8f9fb;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.order-detail-block {
+  background-color: #ffffff;
+  border: 1px solid #eaedf2;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.item-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background-color: #c5cbd4;
+  flex-shrink: 0;
+}
+.grade-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background-color: #f0f2f5;
+  color: #4b525e;
+}
+.staff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background-color: #e0f2f1;
+  color: #00695c;
+}
+.row-icon-btn {
+  color: #6b7280;
+}
+.row-icon-btn:hover {
+  color: var(--q-primary);
+  background-color: #eaedf2;
+}
+.row-icon-btn--danger:hover {
+  color: #c62828;
+  background-color: rgba(198, 40, 40, 0.1);
+}
+.empty-state-box {
+  text-align: center;
+  padding: 48px 16px;
+  border: 1px dashed #dfe3e8;
+  border-radius: 10px;
+  background-color: #fafbfc;
+}
+</style>
+
+<style>
+/* ── 餐費記錄暗黑模式 ── */
+body.body--dark .expansion-list-wrap {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .expansion-detail-body {
+  background-color: #1c1d1f;
+}
+body.body--dark .order-detail-block {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .staff-pill {
+  background-color: rgba(38, 166, 154, 0.2);
+  color: #80cbc4;
+}
+body.body--dark .filter-date-box {
+  background-color: #262729;
+  border-color: #3a3b3c;
+}
+body.body--dark .filter-date-box:focus-within,
+body.body--dark .filter-date-box.is-filled {
+  background-color: #1f2022;
+  border-color: var(--q-primary);
+}
+body.body--dark .filter-date-label {
+  color: #9a9da1;
+}
+body.body--dark .filter-date-input {
+  color: #e4e6eb;
+  color-scheme: dark;
+}
+</style>
