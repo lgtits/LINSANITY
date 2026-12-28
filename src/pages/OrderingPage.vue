@@ -1,338 +1,547 @@
 <template>
   <q-page padding>
     <q-inner-loading :showing="loading" label="載入中..." />
-    <!-- 設定列 -->
-    <q-card flat bordered class="q-mb-md">
-      <q-card-section>
-        <div class="row q-col-gutter-sm items-end">
-          <div class="col-12 col-sm-4">
-            <q-input v-model="orderDate" type="date" label="點餐日期" outlined dense
-              @update:model-value="onDateChange" />
-          </div>
-          <div class="col-12 col-sm-4">
-            <q-select v-model="selectedRestaurantId" :options="restaurantOptions"
-              label="選擇餐廳" outlined dense emit-value map-options
-              @update:model-value="onRestaurantChange" />
-          </div>
-          <div class="col-12 col-sm-4">
-            <div class="row q-gutter-xs no-wrap">
-              <q-btn class="col" color="primary" label="載入學生" icon="group"
-                :disable="!selectedRestaurantId" @click="loadStudents" />
-              <q-btn class="col" outline icon="add" label="新增餐點" color="secondary"
-                :disable="!selectedRestaurantId" @click="openAddMenuItem" />
-            </div>
-          </div>
-        </div>
-        <div v-if="orderDate" class="text-caption text-grey-6 q-mt-xs">
-          {{ weekdayText }} ・ 預計出現 {{ scheduledCount }} 位學生
-        </div>
-      </q-card-section>
-    </q-card>
 
-    <!-- 點餐名單（學生與老師） -->
+    <!-- ══ 第一列：柔和工具列卡片（日期膠囊 + 餐廳選擇 + 操作鈕）══ -->
+    <div class="page-toolbar q-mb-md">
+      <div class="toolbar-left">
+        <!-- 日期膠囊（前一天／點日期開月曆／後一天） -->
+        <div class="date-pill">
+          <q-btn flat round dense size="sm" icon="chevron_left" class="pill-nav-btn" @click="shiftDate(-1)" />
+          <div class="date-trigger">
+            <span class="date-main">{{ orderDate }}</span>
+            <span v-if="weekdayText" class="date-weekday">{{ weekdayText }}</span>
+            <q-popup-proxy cover transition-show="scale" transition-hide="scale">
+              <q-date
+                v-model="orderDate"
+                mask="YYYY-MM-DD"
+                @update:model-value="onDateChange"
+              >
+                <div class="row items-center justify-end">
+                  <q-btn v-close-popup label="關閉" color="primary" flat />
+                </div>
+              </q-date>
+            </q-popup-proxy>
+          </div>
+          <q-btn flat round dense size="sm" icon="chevron_right" class="pill-nav-btn" @click="shiftDate(1)" />
+        </div>
+
+        <q-btn
+          v-if="orderDate !== today"
+          flat
+          no-caps
+          dense
+          label="今天"
+          class="toolbar-btn-ghost"
+          @click="goToToday"
+        />
+
+        <!-- 餐廳選擇膠囊 -->
+        <button
+          type="button"
+          class="select-pill"
+          :class="{ 'is-active': !!selectedRestaurantId }"
+        >
+          <q-icon name="restaurant" size="15px" class="select-pill-icon" />
+          <span class="ellipsis" style="max-width: 150px">
+            {{ selectedRestaurantName || '選擇餐廳' }}
+          </span>
+          <q-icon name="expand_more" size="16px" class="select-pill-arrow" />
+          <q-menu auto-close>
+            <q-list dense style="min-width: 180px; max-height: 280px">
+              <q-item
+                v-for="r in restaurantOptions"
+                :key="r.value"
+                clickable
+                :active="selectedRestaurantId === r.value"
+                @click="selectRestaurant(r.value)"
+              >
+                <q-item-section>{{ r.label }}</q-item-section>
+              </q-item>
+              <q-item v-if="!restaurantOptions.length">
+                <q-item-section class="text-grey">尚無啟用中的餐廳</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </button>
+
+        <!-- 預計出現人數狀態膠囊 -->
+        <span v-if="orderDate" class="status-pill">
+          <span class="status-dot" />
+          預計 {{ scheduledCount }} 位上課學生
+        </span>
+      </div>
+
+      <div class="toolbar-actions">
+        <q-btn
+          unelevated
+          no-caps
+          color="primary"
+          icon="group"
+          label="載入學生"
+          class="toolbar-btn-primary"
+          :disable="!selectedRestaurantId"
+          @click="loadStudents"
+        />
+        <q-btn
+          unelevated
+          no-caps
+          icon="add"
+          label="新增餐點"
+          class="toolbar-btn-secondary"
+          :disable="!selectedRestaurantId"
+          @click="openAddMenuItem"
+        />
+      </div>
+    </div>
+
+    <!-- ══ 點餐名單卡片（或空狀態）══ -->
     <template v-if="studentOrders.length">
-      <div class="text-subtitle2 text-grey-8 q-mb-sm">點餐名單（{{ studentOrders.length }} 位）</div>
+      <div class="row items-center justify-between q-mb-sm">
+        <span class="text-subtitle2 text-weight-bold text-grey-8">
+          點餐名單（{{ studentOrders.length }} 位）
+        </span>
+        <div class="subbar-meta">
+          <span>已選餐 <strong class="text-primary">{{ orderedStudents.length }}</strong> 位</span>
+        </div>
+      </div>
 
-      <q-card v-for="(order, idx) in studentOrders" :key="order.key" class="q-mb-sm" flat bordered>
-        <q-card-section class="q-py-sm">
-          <!-- header -->
-          <div class="row items-center q-mb-sm">
-            <div class="col">
-              <span class="text-weight-bold">{{ order.name }}</span>
-              <q-badge v-if="order.isStaff" color="teal" class="q-ml-sm">老師</q-badge>
-              <template v-else>
-                <span class="text-caption text-grey-6 q-ml-sm">{{ order.grade }}年級</span>
-                <q-badge v-if="!order.scheduled" color="grey" class="q-ml-xs">加入</q-badge>
-              </template>
+      <!-- 點餐名單卡片 -->
+      <div
+        v-for="(order, idx) in studentOrders"
+        :key="order.key"
+        class="order-card"
+      >
+        <!-- 卡片標頭 -->
+        <div class="order-card-head">
+          <span class="order-person-name">{{ order.name }}</span>
+          <span v-if="order.isStaff" class="pill-tag pill-tag--staff">老師</span>
+          <template v-else>
+            <span class="pill-tag pill-tag--grade">{{ order.grade }}年級</span>
+            <span v-if="!order.scheduled" class="pill-tag pill-tag--extra">手動加入</span>
+          </template>
+          <q-space />
+          <span v-if="order.items.length" class="order-subtotal">
+            <span class="order-subtotal-label">小計</span>
+            <strong class="text-primary">${{ getSubtotal(order) }}</strong>
+          </span>
+          <span v-else class="order-empty-hint">尚未點餐</span>
+          <q-btn
+            flat
+            round
+            dense
+            size="xs"
+            icon="close"
+            class="card-close-btn"
+            @click="removeStudent(idx)"
+          >
+            <q-tooltip>移出名單</q-tooltip>
+          </q-btn>
+        </div>
+
+        <!-- 已選餐點列 -->
+        <div v-if="order.items.length" class="order-items-wrap">
+          <div
+            v-for="(item, itemIdx) in order.items"
+            :key="item.itemId"
+            class="order-item-row"
+          >
+            <span class="order-item-name ellipsis">{{ item.menuItemName }}</span>
+
+            <!-- 精緻數量步進膠囊 -->
+            <div class="qty-stepper">
+              <button
+                type="button"
+                class="qty-btn"
+                :disabled="item.qty <= 1"
+                @click="item.qty = Math.max(1, item.qty - 1)"
+              >
+                −
+              </button>
+              <input
+                v-model.number="item.qty"
+                type="number"
+                min="1"
+                class="qty-input"
+                @input="e => { const n = parseInt(e.target.value, 10); if (!Number.isNaN(n) && n >= 1) item.qty = n }"
+                @blur="() => { if (!item.qty || item.qty < 1) item.qty = 1 }"
+              />
+              <button
+                type="button"
+                class="qty-btn"
+                @click="item.qty++"
+              >
+                ＋
+              </button>
             </div>
-            <q-btn flat round dense icon="close" color="negative" size="sm" @click="removeStudent(idx)" />
+
+            <span class="order-item-price">${{ item.price * item.qty }}</span>
+            <q-btn
+              flat
+              round
+              dense
+              size="xs"
+              icon="close"
+              class="item-remove-btn"
+              @click="removeItem(order, itemIdx)"
+            />
           </div>
+        </div>
 
-          <!-- 已選餐點（含數量控制） -->
-          <div v-if="order.items.length" class="q-mb-sm">
-            <div v-for="(item, itemIdx) in order.items" :key="item.itemId"
-              class="row items-center q-mb-xs no-wrap">
-              <q-icon name="fiber_manual_record" size="8px" color="primary" class="q-mr-sm q-mt-xs" style="flex-shrink:0" />
-              <span class="col text-body2 ellipsis">{{ item.menuItemName }}</span>
-
-              <!-- 數量控制 -->
-              <div class="row items-center no-wrap q-mx-xs" style="gap:2px">
-                <q-btn
-                  flat round dense icon="remove" size="xs" color="grey-6"
-                  :disable="item.qty <= 1"
-                  @click="item.qty = Math.max(1, item.qty - 1)"
-                />
-                <q-input
-                  v-model.number="item.qty"
-                  type="number"
-                  min="1"
-                  dense borderless
-                  style="width: 36px"
-                  input-class="text-center q-pa-none"
-                  @update:model-value="v => { const n = parseInt(v); item.qty = n >= 1 ? n : 1 }"
-                />
-                <q-btn
-                  flat round dense icon="add" size="xs" color="primary"
-                  @click="item.qty++"
-                />
-              </div>
-
-              <span class="text-primary text-weight-bold q-mr-xs" style="min-width:44px;text-align:right">
-                ${{ item.price * item.qty }}
-              </span>
-              <q-btn flat round dense icon="close" size="xs" color="grey-6"
-                @click="removeItem(order, itemIdx)" />
-            </div>
-          </div>
-
-          <!-- 加餐點 -->
-          <q-select
-            v-model="addingSelection[order.key]"
-            :options="menuOptions"
-            :label="order.items.length ? '＋ 再加一個餐點' : '選擇餐點'"
-            outlined dense emit-value map-options clearable
-            @update:model-value="(val) => addItemToOrder(order, val)"
-          />
-
-          <!-- 小計 -->
-          <div v-if="order.items.length" class="row justify-end q-mt-xs">
-            <span class="text-caption text-grey-6 q-mr-xs">小計</span>
-            <span class="text-subtitle2 text-primary text-weight-bold">${{ getSubtotal(order) }}</span>
-          </div>
-        </q-card-section>
-      </q-card>
-
+        <!-- 加餐點觸發列 -->
+        <div class="add-meal-trigger">
+          <span>{{ order.items.length ? '＋ 再加一個餐點' : '選擇餐點...' }}</span>
+          <q-icon name="expand_more" size="16px" />
+          <q-menu auto-close fit>
+            <q-list dense style="max-height: 260px">
+              <q-item
+                v-for="m in menuOptions"
+                :key="m.value"
+                clickable
+                @click="addItemToOrder(order, m.value)"
+              >
+                <q-item-section>{{ m.name }}</q-item-section>
+                <q-item-section side class="text-primary text-weight-bold">
+                  ${{ m.price }}
+                </q-item-section>
+              </q-item>
+              <q-item v-if="!menuOptions.length">
+                <q-item-section class="text-grey">此餐廳尚無可選餐點</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </div>
+      </div>
     </template>
 
     <!-- 空狀態 -->
-    <div v-else class="text-center text-grey q-pa-xl">
-      <q-icon name="restaurant_menu" size="64px" class="q-mb-md" /><br>
-      <div class="text-h6">
+    <div v-else class="empty-state-box">
+      <q-icon name="restaurant_menu" size="52px" class="q-mb-sm text-grey-5" />
+      <div class="text-subtitle1 text-grey-7">
         {{ hasLoaded ? '今日無學生點餐，可下方手動加入學生或老師' : '請選擇日期與餐廳後點擊「載入學生」或下方加入老師' }}
       </div>
     </div>
 
-    <!-- 加入其他學生 / 老師 -->
-    <div v-if="hasLoaded || selectedRestaurantId" class="row q-col-gutter-sm q-mb-lg">
-      <div v-if="hasLoaded" class="col-12 col-sm-6">
-        <q-select
-          v-model="extraStudentId"
-          :options="extraStudentOptions"
-          label="＋ 加入其他學生"
-          outlined dense emit-value map-options clearable
-          @update:model-value="addExtraStudent"
-        />
-      </div>
-      <div v-if="selectedRestaurantId" :class="hasLoaded ? 'col-12 col-sm-6' : 'col-12'">
-        <q-select
-          v-model="extraStaffId"
-          :options="extraStaffOptions"
-          label="＋ 加入老師／員工"
-          outlined dense emit-value map-options clearable
-          @update:model-value="addExtraStaff"
+    <!-- ══ 加入其他學生 / 老師（位於點餐總覽正上方）══ -->
+    <div v-if="hasLoaded || selectedRestaurantId" class="ordering-subbar q-my-md">
+      <div class="subbar-controls">
+        <!-- 加入其他學生 -->
+        <button
+          v-if="hasLoaded"
+          type="button"
+          class="select-pill select-pill--soft"
         >
-          <template #no-option>
-            <q-item>
-              <q-item-section class="text-grey">
-                {{ allStaff.length ? '所有老師／員工皆已在名單中' : '尚無資料，請先至「老師 / 員工」新增' }}
-              </q-item-section>
-            </q-item>
-          </template>
-        </q-select>
+          <q-icon name="person_add" size="15px" class="select-pill-icon" />
+          <span>加入其他學生</span>
+          <q-icon name="expand_more" size="15px" class="select-pill-arrow" />
+          <q-menu auto-close>
+            <q-list dense style="min-width: 190px; max-height: 280px">
+              <q-item
+                v-for="opt in extraStudentOptions"
+                :key="opt.value"
+                clickable
+                @click="addExtraStudent(opt.value)"
+              >
+                <q-item-section>{{ opt.label }}</q-item-section>
+              </q-item>
+              <q-item v-if="!extraStudentOptions.length">
+                <q-item-section class="text-grey">所有學生皆已在名單中</q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </button>
+
+        <!-- 加入老師／員工 -->
+        <button
+          v-if="selectedRestaurantId"
+          type="button"
+          class="select-pill select-pill--soft"
+        >
+          <q-icon name="badge" size="15px" class="select-pill-icon" />
+          <span>加入老師／員工</span>
+          <q-icon name="expand_more" size="15px" class="select-pill-arrow" />
+          <q-menu auto-close>
+            <q-list dense style="min-width: 190px; max-height: 280px">
+              <q-item
+                v-for="opt in extraStaffOptions"
+                :key="opt.value"
+                clickable
+                @click="addExtraStaff(opt.value)"
+              >
+                <q-item-section>{{ opt.label }}</q-item-section>
+              </q-item>
+              <q-item v-if="!extraStaffOptions.length">
+                <q-item-section class="text-grey">
+                  {{ allStaff.length ? '所有老師／員工皆已在名單中' : '尚無資料，請先至「老師 / 員工」新增' }}
+                </q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </button>
       </div>
     </div>
 
-    <!-- 點餐總覽 -->
-    <q-card v-if="studentOrders.length" class="bg-subtle" flat bordered>
-      <q-card-section>
-        <div class="text-subtitle1 text-weight-bold q-mb-md">
-          <q-icon name="receipt_long" class="q-mr-xs" />點餐總覽
+    <!-- 點餐總覽卡（位於已確認訂單正上方） -->
+    <div v-if="studentOrders.length" class="summary-overview-card">
+      <div class="summary-sticky-head">
+        <div class="row items-center no-wrap q-gutter-xs">
+          <q-icon name="receipt_long" size="18px" color="primary" />
+          <span class="text-subtitle2 text-weight-bold">點餐總覽</span>
         </div>
-        <div v-for="order in orderedStudents" :key="order.key" class="q-mb-sm">
-          <div class="row items-center justify-between">
-            <div>
-              <span class="text-weight-bold">{{ order.name }}</span>
-              <q-badge v-if="order.isStaff" color="teal" outline class="q-ml-xs" style="font-size:11px">老師</q-badge>
-            </div>
-            <span class="text-primary text-weight-bold">${{ getSubtotal(order) }}</span>
-          </div>
-          <div v-for="item in order.items" :key="item.itemId"
-            class="row items-center q-pl-sm text-body2 text-grey-7">
-            <q-icon name="fiber_manual_record" size="6px" color="grey-5" class="q-mr-xs" />
-            <span class="col">
-              {{ item.menuItemName }}
-              <span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span>
-            </span>
-            <span>${{ item.price * item.qty }}</span>
-          </div>
-        </div>
-        <q-separator class="q-my-sm" />
-        <div class="row justify-between">
-          <span class="text-subtitle1 text-weight-bold">總計</span>
-          <span class="text-h5 text-primary text-weight-bold">${{ grandTotal }}</span>
-        </div>
-      </q-card-section>
-      <q-card-actions align="right" class="q-pa-md">
-        <q-btn color="primary" icon="check_circle" label="確認點餐" size="md"
-          :disable="grandTotal === 0" @click="confirmOrder">
-          <q-tooltip v-if="grandTotal === 0">請先選擇餐點</q-tooltip>
-        </q-btn>
-      </q-card-actions>
-    </q-card>
+        <span class="status-pill status-pill--sm">
+          {{ orderedStudents.length }} 人 · {{ totalOrderedItems }} 項
+        </span>
+      </div>
 
-    <!-- ══════ 當日已確認訂單（以 batch 為單位） ══════ -->
-    <template v-if="confirmedBatches.length">
-      <q-separator class="q-my-lg" />
-      <div class="row items-center q-mb-sm">
-        <div>
-          <div class="text-subtitle1 text-weight-bold">{{ orderDate }} 已確認訂單</div>
-          <div class="text-caption text-grey-6">
-            {{ confirmedBatches.length }} 筆・{{ confirmedPeopleText }}・共 ${{ confirmedTotal }}
+      <div class="summary-overview-body">
+        <template v-if="orderedStudents.length">
+          <div v-for="order in orderedStudents" :key="order.key" class="summary-person">
+            <div class="row items-center justify-between q-mb-xs">
+              <div class="row items-center no-wrap q-gutter-xs">
+                <span class="text-weight-bold">{{ order.name }}</span>
+                <span v-if="order.isStaff" class="pill-tag pill-tag--staff">老師</span>
+              </div>
+              <span class="text-primary text-weight-bold">${{ getSubtotal(order) }}</span>
+            </div>
+            <div
+              v-for="item in order.items"
+              :key="item.itemId"
+              class="row items-center justify-between text-caption text-grey-7 q-pl-xs"
+            >
+              <span class="ellipsis q-pr-sm">
+                · {{ item.menuItemName }}
+                <span v-if="item.qty > 1" class="text-primary text-weight-bold"> ×{{ item.qty }}</span>
+              </span>
+              <span>${{ item.price * item.qty }}</span>
+            </div>
           </div>
+        </template>
+        <div v-else class="text-center text-caption text-grey-5 q-py-md">
+          尚未選擇任何餐點
         </div>
       </div>
 
-      <q-card v-for="batch in confirmedBatches" :key="batch.batchId" class="q-mb-sm" flat bordered>
-        <q-card-section class="q-py-sm">
-          <div class="row items-center q-mb-sm">
-            <q-icon name="restaurant" color="primary" class="q-mr-sm" />
+      <div class="summary-sticky-total">
+        <span class="text-body2 text-weight-medium text-grey-7">總計金額</span>
+        <span class="text-h5 text-primary text-weight-bold">${{ grandTotal }}</span>
+      </div>
+
+      <div class="summary-sticky-action row justify-end">
+        <q-btn
+          unelevated
+          no-caps
+          color="primary"
+          icon="check_circle"
+          label="確認點餐"
+          class="toolbar-btn-primary confirm-order-btn"
+          :disable="grandTotal === 0"
+          @click="confirmOrder"
+        >
+          <q-tooltip v-if="grandTotal === 0">請先選擇餐點</q-tooltip>
+        </q-btn>
+      </div>
+    </div>
+
+    <!-- ══════ 當日已確認訂單（以 batch 為單位） ══════ -->
+    <template v-if="confirmedBatches.length">
+      <div class="confirmed-heading">
+        <span class="text-subtitle1 text-weight-bold">{{ orderDate }} 已確認訂單</span>
+        <span class="status-pill">
+          {{ confirmedBatches.length }} 筆 · {{ confirmedPeopleText }} · 共 ${{ confirmedTotal }}
+        </span>
+      </div>
+
+      <div v-for="batch in confirmedBatches" :key="batch.batchId" class="batch-card q-mb-sm">
+        <div class="row items-center q-mb-sm">
+          <q-icon name="restaurant" color="primary" size="18px" class="q-mr-xs" />
+          <span class="text-subtitle2 text-weight-bold">{{ batch.restaurantName }}</span>
+          <span v-if="batch.datetime?.slice(11)" class="status-pill status-pill--sm q-ml-sm">
+            下單 {{ batch.datetime.slice(11) }}
+          </span>
+          <q-space />
+          <span class="text-primary text-weight-bold text-subtitle1">${{ batch.batchTotal }}</span>
+        </div>
+
+        <div v-for="order in batch.studentOrders" :key="order.id" class="q-pl-xs q-mb-xs">
+          <div class="row items-start text-body2">
+            <span class="text-weight-medium q-mr-md" style="min-width: 86px">
+              {{ order.isStaff ? order.staffName : order.studentName }}
+              <span v-if="order.isStaff" class="pill-tag pill-tag--staff q-ml-xs">老師</span>
+            </span>
             <div class="col">
-              <span class="text-subtitle2 text-weight-bold">{{ batch.restaurantName }}</span>
-              <span class="text-body2 text-grey-6 q-ml-sm">下單 {{ batch.datetime?.slice(11) }}</span>
+              <div v-for="item in order.items" :key="item.itemId" class="row text-grey-7">
+                <span class="col">
+                  {{ item.menuItemName }}<span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span>
+                </span>
+                <span>${{ item.price * item.qty }}</span>
+              </div>
             </div>
-            <span class="text-primary text-weight-bold text-subtitle2">${{ batch.batchTotal }}</span>
+            <span class="text-primary text-weight-bold q-ml-sm">${{ order.total }}</span>
+          </div>
+        </div>
+
+        <!-- 品項彙總（方便叫餐・保留拖曳排序） -->
+        <div class="summary-box q-mt-sm">
+          <div class="summary-header">
+            <div class="row items-center text-caption text-weight-bold text-primary">
+              <q-icon name="receipt" size="14px" class="q-mr-xs" />
+              <span>品項彙總</span>
+            </div>
+            <q-btn
+              v-if="batchSummaryOrder[batch.batchId]"
+              flat
+              dense
+              no-caps
+              size="xs"
+              color="grey-7"
+              label="恢復預設"
+              @click="resetSummaryOrder(batch.batchId)"
+            />
           </div>
 
-          <div v-for="order in batch.studentOrders" :key="order.id" class="q-pl-sm q-mb-xs">
-            <div class="row items-start text-body2">
-              <span class="text-weight-medium q-mr-md" style="min-width:84px">
-                {{ order.isStaff ? order.staffName : order.studentName }}
-                <q-badge v-if="order.isStaff" color="teal" outline class="q-ml-xs" style="font-size:10px">老師</q-badge>
-              </span>
-              <div class="col">
-                <div v-for="item in order.items" :key="item.itemId" class="row text-grey-7">
-                  <span class="col">{{ item.menuItemName }}<span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span></span>
-                  <span>${{ item.price * item.qty }}</span>
-                </div>
-              </div>
-              <span class="text-primary text-weight-bold q-ml-sm">${{ order.total }}</span>
-            </div>
-          </div>
-
-          <!-- 品項彙總（方便叫餐） -->
-          <q-separator class="q-my-sm" />
-          <div class="summary-box">
-            <div class="summary-header">
-              <div class="row items-center text-caption text-weight-bold text-primary">
-                <q-icon name="receipt" size="14px" class="q-mr-xs" />
-                <span>品項彙總</span>
-              </div>
-              <q-btn
-                v-if="batchSummaryOrder[batch.batchId]"
-                flat dense no-caps size="xs" color="grey-7" label="恢復預設"
-                @click="resetSummaryOrder(batch.batchId)"
-              />
-            </div>
-
-            <div
-              :ref="el => setSummaryListRef(batch.batchId, el)"
-              :class="['summary-list', { 'summary-list--dragging': dragging?.batchId === batch.batchId }]"
-            >
-              <TransitionGroup name="summary-move">
-                <div
-                  v-for="(s, sIdx) in batch.itemSummary"
-                  :key="s.key"
-                  data-summary-row
-                  :class="[
-                    'summary-row text-body2',
-                    {
-                      'summary-row--sortable': batch.itemSummary.length > 1,
-                      'summary-row--dragging': dragging?.batchId === batch.batchId && dragging?.key === s.key
-                    }
-                  ]"
+          <div
+            :ref="el => setSummaryListRef(batch.batchId, el)"
+            :class="['summary-list', { 'summary-list--dragging': dragging?.batchId === batch.batchId }]"
+          >
+            <TransitionGroup name="summary-move">
+              <div
+                v-for="(s, sIdx) in batch.itemSummary"
+                :key="s.key"
+                data-summary-row
+                :class="[
+                  'summary-row text-body2',
+                  {
+                    'summary-row--sortable': batch.itemSummary.length > 1,
+                    'summary-row--dragging': dragging?.batchId === batch.batchId && dragging?.key === s.key
+                  }
+                ]"
+              >
+                <span
+                  v-if="batch.itemSummary.length > 1"
+                  class="summary-drag-handle"
+                  title="按住拖曳排序"
+                  @pointerdown="onDragStart($event, batch, s.key)"
                 >
-                  <span
-                    v-if="batch.itemSummary.length > 1"
-                    class="summary-drag-handle"
-                    title="按住拖曳排序"
-                    @pointerdown="onDragStart($event, batch, s.key)"
-                  >
-                    <q-icon name="drag_indicator" size="16px" />
-                  </span>
+                  <q-icon name="drag_indicator" size="16px" />
+                </span>
 
-                  <span class="summary-count-badge">{{ s.count }} 份</span>
+                <span class="summary-count-badge">{{ s.count }} 份</span>
 
-                  <div class="summary-name">
-                    <span>{{ s.name }}</span>
-                    <span v-if="s.qty > 1" class="summary-qty-tag">×{{ s.qty }}</span>
-                  </div>
-
-                  <span class="summary-amount text-grey-7">${{ s.amount }}</span>
-
-                  <div v-if="batch.itemSummary.length > 1" class="summary-arrows">
-                    <q-btn
-                      flat round dense size="xs" icon="keyboard_arrow_up" color="grey-7"
-                      class="summary-move-btn"
-                      :disable="sIdx === 0"
-                      @click="moveSummaryItem(batch, sIdx, sIdx - 1)"
-                    />
-                    <q-btn
-                      flat round dense size="xs" icon="keyboard_arrow_down" color="grey-7"
-                      class="summary-move-btn"
-                      :disable="sIdx === batch.itemSummary.length - 1"
-                      @click="moveSummaryItem(batch, sIdx, sIdx + 1)"
-                    />
-                  </div>
+                <div class="summary-name">
+                  <span>{{ s.name }}</span>
+                  <span v-if="s.qty > 1" class="summary-qty-tag">×{{ s.qty }}</span>
                 </div>
-              </TransitionGroup>
-            </div>
 
-            <div
-              :class="[
-                'summary-footer text-caption text-grey-7',
-                { 'summary-footer--sortable': batch.itemSummary.length > 1 }
-              ]"
-            >
-              <span class="summary-footer-label">
-                合計 <strong class="text-grey-9">{{ batch.portions }}</strong> 份
-              </span>
-              <span class="summary-amount text-weight-bold text-grey-9">${{ batch.batchTotal }}</span>
-            </div>
+                <span class="summary-amount text-grey-7">${{ s.amount }}</span>
+
+                <div v-if="batch.itemSummary.length > 1" class="summary-arrows">
+                  <q-btn
+                    flat
+                    round
+                    dense
+                    size="xs"
+                    icon="keyboard_arrow_up"
+                    color="grey-7"
+                    class="summary-move-btn"
+                    :disable="sIdx === 0"
+                    @click="moveSummaryItem(batch, sIdx, sIdx - 1)"
+                  />
+                  <q-btn
+                    flat
+                    round
+                    dense
+                    size="xs"
+                    icon="keyboard_arrow_down"
+                    color="grey-7"
+                    class="summary-move-btn"
+                    :disable="sIdx === batch.itemSummary.length - 1"
+                    @click="moveSummaryItem(batch, sIdx, sIdx + 1)"
+                  />
+                </div>
+              </div>
+            </TransitionGroup>
           </div>
-        </q-card-section>
-      </q-card>
+
+          <div
+            :class="[
+              'summary-footer text-caption text-grey-7',
+              { 'summary-footer--sortable': batch.itemSummary.length > 1 }
+            ]"
+          >
+            <span class="summary-footer-label">
+              合計 <strong class="text-grey-9">{{ batch.portions }}</strong> 份
+            </span>
+            <span class="summary-amount text-weight-bold text-grey-9">${{ batch.batchTotal }}</span>
+          </div>
+        </div>
+      </div>
     </template>
 
-    <!-- ══════ 快速新增餐點 Dialog ══════ -->
+    <!-- ══════ 快速新增餐點 Dialog（統一分區圓角白卡風格）══════ -->
     <q-dialog v-model="showAddMenuItem" persistent>
-      <q-card style="width: min(95vw, 420px)">
-        <q-card-section class="row items-center q-pb-none">
-          <div class="text-h6">新增餐點</div>
+      <q-card class="modern-dialog-card">
+        <q-card-section class="modern-dialog-header">
+          <div class="row items-center no-wrap q-gutter-sm">
+            <span class="text-subtitle1 text-weight-bold">新增餐點</span>
+            <span v-if="selectedRestaurantName" class="dialog-chip">{{ selectedRestaurantName }}</span>
+          </div>
           <q-space />
-          <q-btn icon="close" flat round dense v-close-popup />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
         </q-card-section>
-        <q-card-section>
-          <q-form @submit.prevent="saveNewMenuItem" class="q-gutter-sm">
-            <q-input
-              :model-value="selectedRestaurantName"
-              label="所屬餐廳" outlined dense readonly
-              bg-color="grey-2"
-            />
-            <q-input v-model="newMenuItem.name" label="餐點名稱 *" outlined dense autofocus
-              :rules="[v => !!v || '必填']" />
-            <q-input v-model.number="newMenuItem.price" label="價格 *" outlined dense type="number" prefix="$"
-              :rules="[v => v > 0 || '請輸入正確價格']" />
-            <q-input v-model.number="newMenuItem.defaultQty" label="預設數量" outlined dense type="number" min="1"
-              :rules="[v => v >= 1 || '至少為 1']" />
-            <div class="row justify-end q-mt-md q-gutter-sm">
-              <q-btn flat label="取消" v-close-popup />
-              <q-btn type="submit" color="primary" label="新增" icon="add" />
+
+        <q-form @submit.prevent="saveNewMenuItem">
+          <q-card-section class="modern-dialog-body">
+            <div class="modern-dialog-section q-gutter-y-sm">
+              <q-input
+                v-model="newMenuItem.name"
+                label="餐點名稱 *"
+                outlined
+                dense
+                autofocus
+                :rules="[v => !!v || '必填']"
+              />
+              <div class="row q-col-gutter-sm">
+                <div class="col-6">
+                  <q-input
+                    v-model.number="newMenuItem.price"
+                    label="價格 *"
+                    outlined
+                    dense
+                    type="number"
+                    prefix="$"
+                    :rules="[v => v > 0 || '請輸入正確價格']"
+                  />
+                </div>
+                <div class="col-6">
+                  <q-input
+                    v-model.number="newMenuItem.defaultQty"
+                    label="預設數量"
+                    outlined
+                    dense
+                    type="number"
+                    min="1"
+                    :rules="[v => v >= 1 || '至少為 1']"
+                  />
+                </div>
+              </div>
             </div>
-          </q-form>
-        </q-card-section>
+          </q-card-section>
+
+          <q-card-actions align="right" class="modern-dialog-footer">
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn
+              type="submit"
+              unelevated
+              no-caps
+              color="primary"
+              icon="add"
+              label="新增餐點"
+              class="toolbar-btn-primary"
+            />
+          </q-card-actions>
+        </q-form>
       </q-card>
     </q-dialog>
-
   </q-page>
 </template>
 
@@ -358,10 +567,7 @@ const allStudents = ref([])
 const allStaff = ref([])
 const restaurants = ref([])
 const menuItems = ref([])
-const extraStudentId = ref(null)
-const extraStaffId = ref(null)
 const hasLoaded = ref(false)
-const addingSelection = reactive({})
 const confirmedOrders = ref([])
 
 // ── 品項彙總自訂排序（存 localStorage，以 batchId 為單位，最多保留 50 筆） ──
@@ -409,9 +615,14 @@ const restaurantOptions = computed(() =>
   restaurants.value.filter(r => r.active).map(r => ({ label: r.name, value: r.id }))
 )
 const menuOptions = computed(() =>
-  menuItems.value.filter(m => m.available).map(m => ({ label: `${m.name}  $${m.price}`, value: m.id }))
+  menuItems.value
+    .filter(m => m.available)
+    .map(m => ({ name: m.name, price: m.price, value: m.id }))
 )
 const orderedStudents = computed(() => studentOrders.value.filter(o => o.items.length > 0))
+const totalOrderedItems = computed(() =>
+  orderedStudents.value.reduce((sum, o) => sum + o.items.length, 0)
+)
 const grandTotal = computed(() => orderedStudents.value.reduce((s, o) => s + getSubtotal(o), 0))
 const extraStudentOptions = computed(() => {
   const inList = new Set(studentOrders.value.filter(o => !o.isStaff).map(o => o.studentId))
@@ -425,6 +636,27 @@ const extraStaffOptions = computed(() => {
     .filter(t => !inList.has(t.id))
     .map(t => ({ label: t.notes ? `${t.name}（${t.notes}）` : t.name, value: t.id }))
 })
+
+function shiftDate(delta) {
+  const base = orderDate.value ? new Date(orderDate.value + 'T00:00:00') : new Date()
+  base.setDate(base.getDate() + delta)
+  const y = base.getFullYear()
+  const m = String(base.getMonth() + 1).padStart(2, '0')
+  const d = String(base.getDate()).padStart(2, '0')
+  orderDate.value = `${y}-${m}-${d}`
+  onDateChange()
+}
+
+function goToToday() {
+  orderDate.value = today
+  onDateChange()
+}
+
+function selectRestaurant(id) {
+  if (selectedRestaurantId.value === id) return
+  selectedRestaurantId.value = id
+  onRestaurantChange(id)
+}
 
 // ── 已確認訂單：依 batchId 分組 ──
 const confirmedBatches = computed(() => {
@@ -445,8 +677,6 @@ const confirmedBatches = computed(() => {
     batch.studentOrders.push(order)
     batch.batchTotal += order.total
   }
-  // 每筆 batch 的品項彙總：依「品項＋每份數量」分組，算份數，方便叫餐
-  // 例：兩位都點水餃×10 → 豬肉水餃 ×10 ×2份；三位都點便當 → 排骨便當 ×3份
   const batches = [...map.values()]
   for (const b of batches) {
     const im = new Map()
@@ -461,7 +691,10 @@ const confirmedBatches = computed(() => {
       }
     }
     const summary = [...im.values()].sort(
-      (a, c) => c.count - a.count || a.name.localeCompare(c.name, 'zh-TW')
+      (a, c) =>
+        a.name.localeCompare(c.name, 'zh-TW') ||
+        a.qty - c.qty ||
+        c.count - a.count
     )
     const customOrder = batchSummaryOrder[b.batchId]
     if (customOrder?.length) {
@@ -584,10 +817,8 @@ function batchUid() {
 }
 
 function makeOrder(s, scheduled = true) {
-  const key = `student_${s.id}`
-  addingSelection[key] = null
   return {
-    key,
+    key: `student_${s.id}`,
     isStaff: false,
     studentId: s.id,
     staffId: null,
@@ -600,10 +831,8 @@ function makeOrder(s, scheduled = true) {
 }
 
 function makeStaffOrder(t) {
-  const key = `staff_${t.id}`
-  addingSelection[key] = null
   return {
-    key,
+    key: `staff_${t.id}`,
     isStaff: true,
     studentId: null,
     staffId: t.id,
@@ -626,13 +855,13 @@ function addItemToOrder(order, menuItemId) {
     price: item.price,
     qty: item.defaultQty || 1
   })
-  addingSelection[order.key] = null
 }
 
-function removeItem(order, idx) { order.items.splice(idx, 1) }
+function removeItem(order, idx) {
+  order.items.splice(idx, 1)
+}
 
 async function loadConfirmedOrders() {
-  // 讀 saveOrder 寫入的同一份訂單（demo: todayOrders；supabase: orders），依日期過濾
   confirmedOrders.value = await orderService.getConfirmedByDate(orderDate.value)
 }
 
@@ -651,7 +880,9 @@ onMounted(async () => {
 
 async function onRestaurantChange(id) {
   menuItems.value = id ? await restaurantService.getMenuItems(id) : []
-  studentOrders.value.forEach(o => { o.items = [] })
+  studentOrders.value.forEach(o => {
+    o.items = []
+  })
 }
 
 async function onDateChange() {
@@ -675,17 +906,17 @@ function addExtraStudent(studentId) {
   if (!studentId) return
   const s = allStudents.value.find(x => x.id === studentId)
   if (s) studentOrders.value.push(makeOrder(s, false))
-  extraStudentId.value = null
 }
 
 function addExtraStaff(staffId) {
   if (!staffId) return
   const t = allStaff.value.find(x => x.id === staffId)
   if (t) studentOrders.value.push(makeStaffOrder(t))
-  extraStaffId.value = null
 }
 
-function removeStudent(idx) { studentOrders.value.splice(idx, 1) }
+function removeStudent(idx) {
+  studentOrders.value.splice(idx, 1)
+}
 
 // ── 快速新增餐點 ──
 const showAddMenuItem = ref(false)
@@ -704,7 +935,7 @@ async function saveNewMenuItem() {
   const created = await restaurantService.createMenuItem({
     ...newMenuItem.value,
     restaurantId: selectedRestaurantId.value,
-    available: true,
+    available: true
   })
   menuItems.value.push(created)
   showAddMenuItem.value = false
@@ -722,7 +953,9 @@ async function confirmOrder() {
   for (const o of toOrder) {
     const total = getSubtotal(o)
     await orderService.saveOrder({
-      batchId, date: orderDate.value, datetime,
+      batchId,
+      date: orderDate.value,
+      datetime,
       restaurantId: selectedRestaurantId.value,
       restaurantName: restaurant.name,
       studentId: o.isStaff ? null : o.studentId,
@@ -734,22 +967,497 @@ async function confirmOrder() {
       items: o.items
     })
     if (!o.isStaff) {
-      const itemsText = o.items.map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName).join('、')
-      await mealService.deduct(o.parentId, o.studentId, total, `${restaurant.name} - ${itemsText}`, orderDate.value)
+      const itemsText = o.items
+        .map(i => (i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName))
+        .join('、')
+      await mealService.deduct(
+        o.parentId,
+        o.studentId,
+        total,
+        `${restaurant.name} - ${itemsText}`,
+        orderDate.value
+      )
     }
   }
 
   $q.notify({
     message: `點餐完成！${toOrder.length} 位・$${grandTotal.value}`,
-    color: 'positive', icon: 'check_circle', timeout: 3000
+    color: 'positive',
+    icon: 'check_circle',
+    timeout: 3000
   })
 
-  studentOrders.value.forEach(o => { o.items = [] })
+  studentOrders.value.forEach(o => {
+    o.items = []
+  })
   await loadConfirmedOrders()
 }
 </script>
 
 <style scoped>
+/* ── 柔和工具列卡片（對齊簽到系統）── */
+.page-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background-color: #f8f9fb;
+  border: 1px solid #e6e8ec;
+}
+.toolbar-left,
+.toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  border: 1px solid #dfe3e8;
+}
+.pill-nav-btn {
+  color: #5f6672;
+}
+.date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.date-main {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #26292e;
+}
+.date-weekday {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+.toolbar-btn-ghost {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-primary);
+}
+.select-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid #dfe3e8;
+  background-color: #ffffff;
+  color: #3c424d;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+.select-pill:hover {
+  border-color: var(--q-primary);
+}
+.select-pill--soft {
+  background-color: #f4f6f8;
+  border-color: #e2e5ea;
+  color: #4b525e;
+}
+.select-pill--soft:hover {
+  background-color: #eaedf2;
+  border-color: #d2d7df;
+}
+.select-pill.is-active {
+  background-color: color-mix(in srgb, var(--q-primary) 10%, white);
+  border-color: color-mix(in srgb, var(--q-primary) 42%, white);
+  color: var(--q-primary);
+  font-weight: 600;
+}
+.select-pill-icon {
+  opacity: 0.85;
+}
+.select-pill-arrow {
+  opacity: 0.65;
+  margin-right: -3px;
+}
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  background-color: #eceff3;
+  color: #5f6672;
+}
+.status-pill--sm {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11px;
+}
+.status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background-color: var(--q-primary);
+}
+.toolbar-btn-secondary {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  background-color: #eaedf2;
+  color: #3c424d;
+  transition: background-color 0.15s ease;
+}
+.toolbar-btn-secondary:hover {
+  background-color: #dfe4ec;
+}
+.toolbar-btn-primary {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.toolbar-btn-secondary :deep(.q-icon),
+.toolbar-btn-primary :deep(.q-icon) {
+  font-size: 16px;
+  margin-right: 4px;
+}
+
+/* ── 加入列 ── */
+.ordering-subbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.subbar-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.subbar-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: #6b7280;
+}
+.meta-strong {
+  color: #26292e;
+}
+.meta-divider {
+  width: 1px;
+  height: 12px;
+  background-color: #dcdfe5;
+}
+
+/* ── 點餐名單卡片 ── */
+.order-card {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 10px;
+}
+.order-card-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 10px;
+}
+.order-person-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #26292e;
+}
+.pill-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+}
+.pill-tag--grade {
+  background-color: #eceff3;
+  color: #5f6672;
+}
+.pill-tag--staff {
+  background-color: #e0f2f1;
+  color: #00796b;
+}
+.pill-tag--extra {
+  background-color: #fff3e0;
+  color: #c75b12;
+}
+.order-subtotal {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  font-size: 14.5px;
+}
+.order-subtotal-label {
+  font-size: 12px;
+  color: #8c95a3;
+}
+.order-empty-hint {
+  font-size: 12px;
+  color: #9aa2af;
+}
+.card-close-btn,
+.item-remove-btn {
+  color: #8c95a3;
+}
+.card-close-btn:hover,
+.item-remove-btn:hover {
+  color: #c62828;
+}
+
+.order-items-wrap {
+  margin-bottom: 8px;
+}
+.order-item-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  background-color: #f8f9fb;
+  margin-bottom: 6px;
+}
+.order-item-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 13.5px;
+  font-weight: 500;
+}
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid #dfe3e8;
+  background-color: #ffffff;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.qty-btn {
+  width: 24px;
+  height: 24px;
+  border: none;
+  background: transparent;
+  color: #5f6672;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.qty-btn:hover:not(:disabled) {
+  background-color: #eaedf2;
+  color: var(--q-primary);
+}
+.qty-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.qty-input {
+  width: 28px;
+  height: 24px;
+  border: none;
+  outline: none;
+  background: transparent;
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #26292e;
+  -moz-appearance: textfield;
+}
+.qty-input::-webkit-inner-spin-button,
+.qty-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.order-item-price {
+  min-width: 46px;
+  text-align: right;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--q-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.add-meal-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px dashed #d5dae2;
+  background-color: #f4f6f8;
+  color: #5f6672;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.add-meal-trigger:hover {
+  border-color: var(--q-primary);
+  color: var(--q-primary);
+}
+
+/* ── 點餐總覽卡（單欄位於已確認訂單上方）── */
+.summary-overview-card {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.summary-sticky-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  background-color: #f8f9fb;
+  border-bottom: 1px solid #e6e8ec;
+}
+.summary-overview-body {
+  padding: 12px 14px;
+}
+.summary-person {
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed #e6e8ec;
+}
+.summary-person:last-child {
+  padding-bottom: 0;
+  margin-bottom: 0;
+  border-bottom: none;
+}
+.summary-sticky-total {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background-color: #f8f9fb;
+  border-top: 1px solid #e6e8ec;
+}
+.summary-sticky-action {
+  padding: 10px 14px;
+  border-top: 1px solid #e6e8ec;
+}
+.confirm-order-btn {
+  height: 36px;
+  min-height: 36px;
+  padding: 0 18px;
+  font-size: 14px;
+}
+
+.empty-state-box {
+  text-align: center;
+  padding: 48px 16px;
+  border: 1px dashed #dfe3e8;
+  border-radius: 10px;
+  background-color: #fafbfc;
+}
+
+/* ── 已確認訂單區 ── */
+.confirmed-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 24px;
+  margin-bottom: 10px;
+  padding-top: 16px;
+  border-top: 1px solid #e6e8ec;
+}
+.batch-card {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+/* ── 統一彈窗風格 ── */
+.modern-dialog-card {
+  width: min(95vw, 440px);
+  border-radius: 12px !important;
+  overflow: hidden;
+}
+.modern-dialog-header {
+  display: flex;
+  align-items: center;
+  padding: 12px 16px;
+  background-color: #ffffff;
+  border-bottom: 1px solid #eaedf2;
+}
+.dialog-chip {
+  font-size: 12px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background-color: #f0f2f5;
+  color: #5f6672;
+}
+.modern-dialog-body {
+  padding: 14px 16px;
+  background-color: #f5f7fa;
+}
+.modern-dialog-section {
+  background-color: #ffffff;
+  border: 1px solid #e6e8ec;
+  border-radius: 10px;
+  padding: 14px;
+}
+.modern-dialog-footer {
+  padding: 10px 16px;
+  gap: 8px;
+  background-color: #ffffff;
+  border-top: 1px solid #eaedf2;
+}
+
+@media (max-width: 600px) {
+  .page-toolbar {
+    padding: 8px 10px;
+  }
+  .toolbar-left,
+  .toolbar-actions {
+    width: 100%;
+  }
+  .toolbar-actions {
+    justify-content: flex-end;
+  }
+}
+
+/* ── 原有品項彙總拖曳樣式（完整保留）── */
 .summary-box {
   width: 100%;
   background-color: #ffffff;
@@ -937,6 +1645,137 @@ async function confirmOrder() {
 </style>
 
 <style>
+/* ── 點餐頁暗黑模式 ── */
+body.body--dark .page-toolbar {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .date-pill {
+  background-color: #1c1d1e;
+  border-color: #3a3b3c;
+}
+body.body--dark .pill-nav-btn {
+  color: #b0b3b8;
+}
+body.body--dark .date-main {
+  color: #e4e6eb;
+}
+body.body--dark .date-weekday {
+  color: #9a9da1;
+}
+body.body--dark .select-pill {
+  background-color: #2a2b2d;
+  border-color: #3a3b3c;
+  color: #e4e6eb;
+}
+body.body--dark .select-pill--soft {
+  background-color: #2a2b2d;
+  border-color: #3a3b3c;
+  color: #c8ccd2;
+}
+body.body--dark .select-pill--soft:hover {
+  background-color: #333538;
+  border-color: #4a4c50;
+}
+body.body--dark .select-pill.is-active {
+  background-color: color-mix(in srgb, var(--q-primary) 18%, #242526);
+  border-color: color-mix(in srgb, var(--q-primary) 55%, #3a3b3c);
+  color: var(--q-primary);
+}
+body.body--dark .status-pill {
+  background-color: #303132;
+  color: #b0b3b8;
+}
+body.body--dark .toolbar-btn-secondary {
+  background-color: #333538;
+  color: #e4e6eb;
+}
+body.body--dark .toolbar-btn-secondary:hover {
+  background-color: #3e4044;
+}
+body.body--dark .subbar-meta {
+  color: #9a9da1;
+}
+body.body--dark .meta-strong {
+  color: #e4e6eb;
+}
+body.body--dark .meta-divider {
+  background-color: #3e4042;
+}
+body.body--dark .order-card,
+body.body--dark .summary-overview-card,
+body.body--dark .batch-card {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .order-person-name {
+  color: #e4e6eb;
+}
+body.body--dark .pill-tag--grade {
+  background-color: #333538;
+  color: #b0b3b8;
+}
+body.body--dark .pill-tag--staff {
+  background-color: #1b3636;
+  color: #4db6ac;
+}
+body.body--dark .pill-tag--extra {
+  background-color: #3b2d1f;
+  color: #f5b062;
+}
+body.body--dark .order-item-row {
+  background-color: #2c2d2f;
+}
+body.body--dark .qty-stepper {
+  background-color: #242526;
+  border-color: #3e4042;
+}
+body.body--dark .qty-btn {
+  color: #b0b3b8;
+}
+body.body--dark .qty-btn:hover:not(:disabled) {
+  background-color: #333538;
+  color: var(--q-primary);
+}
+body.body--dark .qty-input {
+  color: #e4e6eb;
+}
+body.body--dark .add-meal-trigger {
+  background-color: #2a2b2d;
+  border-color: #424447;
+  color: #b0b3b8;
+}
+body.body--dark .summary-sticky-head,
+body.body--dark .summary-sticky-total {
+  background-color: #2b2c2e;
+  border-color: #3a3b3c;
+}
+body.body--dark .summary-person,
+body.body--dark .summary-sticky-action,
+body.body--dark .confirmed-heading {
+  border-color: #3a3b3c;
+}
+body.body--dark .empty-state-box {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .modern-dialog-header,
+body.body--dark .modern-dialog-footer {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .dialog-chip {
+  background-color: #333538;
+  color: #b0b3b8;
+}
+body.body--dark .modern-dialog-body {
+  background-color: #18191a;
+}
+body.body--dark .modern-dialog-section {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+
 body.body--dark .summary-box {
   background-color: #242526;
   border-color: rgba(255, 255, 255, 0.1);
