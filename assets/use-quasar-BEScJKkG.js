@@ -1,1 +1,0 @@
-import{pn as e}from"./index-YHFfiyV5.js";function t(){return e(`_q_`)}export{t};

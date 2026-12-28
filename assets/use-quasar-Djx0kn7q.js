@@ -1,0 +1,1 @@
+import{mn as e}from"./index-CQNPlR3v.js";function t(){return e(`_q_`)}export{t};

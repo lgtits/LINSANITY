@@ -1,0 +1,1 @@
+import{Wt as e,pn as t}from"./index-CQNPlR3v.js";var n=e({name:`QSpace`,setup(){let e=t(`div`,{class:`q-space`});return()=>e}});export{n as t};
