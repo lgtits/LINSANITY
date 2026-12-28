@@ -16,6 +16,8 @@ drop table if exists order_items          cascade;
 drop table if exists orders               cascade;
 drop table if exists meal_transactions    cascade;
 drop table if exists attendance_logs      cascade;
+drop table if exists checkin_records      cascade;
+drop table if exists checkin_months       cascade;
 drop table if exists tuition_attendance   cascade;
 drop table if exists tuition_enrollments  cascade;
 drop table if exists tuition_rates        cascade;
@@ -206,6 +208,36 @@ create table attendance_logs (
   primary key (month_key, student_id)
 );
 
+-- ─────────────────────── 獨立簽到系統 ───────────────────────
+create table checkin_months (
+  month_key         text primary key,              -- 'YYYY-MM'
+  enable_class      boolean not null default false,-- 是否啟用班別欄位與管理
+  enable_meal       boolean not null default false,-- 是否啟用用餐欄位與管理
+  enable_billing    boolean not null default false,-- 是否啟用費用計算（預收／退補）
+  absent_threshold  int not null default 7,        -- 請假超過此天數改按日計費（threshold 模式）
+  holiday_days      int[] not null default '{}',   -- 平日手動設為休假的日期
+  workday_days      int[] not null default '{}',   -- 週末手動開放簽到的日期
+  class_types       jsonb not null default '[]',   -- [{ id, name, color, billingMode, flat, flatMeal, daily, dailyMeal, fullDaily, halfDaily }]
+  meal_fee          jsonb not null default '{}',   -- { amount: 0, billingType: "monthly"|"daily" }
+  extra_services    jsonb not null default '[]',   -- [{ id, name, amount, multiPerson }]
+  updated_at        timestamptz default now()
+);
+
+create table checkin_records (
+  month_key              text not null,
+  student_id             text not null references students(id) on delete cascade,
+  class_type             text not null default '',      -- 對應 checkin_months.class_types[].id
+  with_meal              boolean not null default false,
+  planned_extra_services jsonb not null default '[]',   -- 預先報名的附加活動 [{ id, qty }]
+  planned_records        jsonb not null default '{}',   -- 預先計算排程
+  extra_services         jsonb not null default '[]',   -- 實際參加的附加活動 [{ id, qty }]
+  extra_services_synced  boolean not null default false,-- false 表示先跟隨預先報名
+  records                jsonb not null default '{}',   -- 實際簽到
+  updated_at             timestamptz default now(),
+  primary key (month_key, student_id)
+);
+create index checkin_records_month_idx on checkin_records (month_key);
+
 -- ─────────────────────── 訊息系統 ───────────────────────
 create table broadcast_templates (
   id         text primary key default gen_random_uuid()::text,
@@ -309,7 +341,8 @@ begin
   foreach t in array array[
     'parents','students','staff','restaurants','menu_items','orders','order_items',
     'meal_transactions','tuition_rates','tuition_enrollments','tuition_attendance',
-    'attendance_logs','broadcast_templates','broadcast_logs','line_contacts'
+    'attendance_logs','checkin_months','checkin_records',
+    'broadcast_templates','broadcast_logs','line_contacts'
   ]
   loop
     execute format('alter table %I enable row level security;', t);

@@ -18,7 +18,8 @@ const sb = createClient(supabaseUrl, supabaseKey)
 const TABLES = [
   'parents', 'students', 'staff', 'restaurants', 'menu_items', 'orders', 'order_items',
   'meal_transactions', 'tuition_rates', 'tuition_enrollments', 'tuition_attendance',
-  'attendance_logs', 'broadcast_templates', 'broadcast_logs', 'line_contacts',
+  'attendance_logs', 'checkin_months', 'checkin_records',
+  'broadcast_templates', 'broadcast_logs', 'line_contacts',
 ]
 
 // 分頁抓全部（PostgREST 單次上限 1000）

@@ -58,6 +58,33 @@
           <q-item-section>{{ item.label }}</q-item-section>
         </q-item>
 
+        <!-- 簽到系統 群組 -->
+        <q-expansion-item
+          icon="event_available"
+          label="簽到系統"
+          :default-opened="route.path.startsWith('/checkin')"
+          expand-separator
+          group="sidebar-nav"
+        >
+          <q-item
+            v-for="item in checkinNavItems"
+            :key="item.to"
+            clickable
+            :to="item.to"
+            exact
+            active-class="nav-active"
+            rounded
+            v-ripple
+            class="q-pl-lg"
+            @click="$q.screen.lt.md && (drawerOpen = false)"
+          >
+            <q-item-section avatar>
+              <q-icon :name="item.icon" size="sm" />
+            </q-item-section>
+            <q-item-section>{{ item.label }}</q-item-section>
+          </q-item>
+        </q-expansion-item>
+
         <!-- 寒暑假學費 群組 -->
         <q-expansion-item
           icon="school"
@@ -271,6 +298,11 @@ const singleNavItems = [
   { to: '/staff', icon: 'badge', label: '老師 / 員工' },
 ]
 
+const checkinNavItems = [
+  { to: '/checkin/plan', icon: 'calculate',  label: '預先計算' },
+  { to: '/checkin',      icon: 'fact_check', label: '實際簽到' },
+]
+
 const tuitionNavItems = [
   { to: '/tuition',            icon: 'calculate',      label: '費率計算' },
   { to: '/tuition/rates',      icon: 'tune',           label: '費率管理' },
@@ -289,6 +321,8 @@ const allTitles = {
   '/students/ledger': '帳務明細',
   '/students/archived': '封存記錄',
   '/students/deleted': '刪除記錄',
+  '/checkin/plan': '簽到系統 · 預先計算',
+  '/checkin': '簽到系統 · 實際簽到',
   '/ordering': '點餐',
   '/meals': '餐費記錄',
   '/restaurants': '訂餐管理',

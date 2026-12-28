@@ -11,7 +11,7 @@
 
     <q-banner class="bg-warning-hint q-mb-md rounded-borders">
       <template #avatar><q-icon name="info" color="orange-7" /></template>
-      <span v-if="tab === 'students'">永久刪除學生時，歷史訂單與餐費扣款記錄的學生欄位會設為空，但金額記錄仍保留；學費出席記錄將一併刪除。</span>
+      <span v-if="tab === 'students'">永久刪除學生時，歷史訂單與餐費扣款記錄的學生欄位會設為空，但金額記錄仍保留；學費與簽到記錄將一併刪除。</span>
       <span v-else>永久刪除家長時，名下所有餐費交易記錄（餘額）將一併刪除且無法復原。學生仍存在，但家長欄位會清空。</span>
     </q-banner>
 

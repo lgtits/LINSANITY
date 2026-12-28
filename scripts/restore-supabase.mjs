@@ -26,6 +26,8 @@ const TABLES = [
   ['tuition_enrollments', 'month_key,student_id'],
   ['tuition_attendance', 'month_key,student_id'],
   ['attendance_logs', 'month_key,student_id'],
+  ['checkin_months', 'month_key'],
+  ['checkin_records', 'month_key,student_id'],
   ['broadcast_templates', 'id'],
   ['broadcast_logs', 'id'],
   ['line_contacts', 'user_id'],

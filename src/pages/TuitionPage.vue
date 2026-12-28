@@ -121,7 +121,7 @@
               </div>
             </div>
             <div class="text-body2 text-grey-6 q-mt-sm">
-              全天／半天班：請假超過 {{ rates.absentThreshold }} 天時改為按日計費；混合班固定按天計費
+              全天／半天班：請假超過<q-badge color="negative" class="q-mx-xs text-weight-bold" style="font-size: 13px; vertical-align: middle">{{ rates.absentThreshold }} 天</q-badge>時改為按日計費；混合班固定按天計費
             </div>
             <!-- 附加活動說明 -->
             <div v-if="rates.extraActivities?.length" class="q-mt-md">
