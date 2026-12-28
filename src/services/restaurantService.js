@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 
 // 餐廳/餐點被訂單引用，刪除一律走軟刪除（deleted 旗標），與 parents/students 同慣例。
 const restaurantToApp = r => ({
@@ -136,11 +136,13 @@ export const restaurantService = {
       ])
       return all.filter(m => !m.deleted && live.has(m.restaurantId))
     }
-    let query = supabase.from('menu_items').select('*, restaurants!inner(deleted)')
-      .eq('deleted', false).eq('restaurants.deleted', false)
-    if (restaurantId) query = query.eq('restaurant_id', restaurantId)
-    const { data, error } = await query
-    if (error) throw error
+    const data = await fetchAllRows(() => {
+      let query = supabase.from('menu_items').select('*, restaurants!inner(deleted)')
+        .eq('deleted', false).eq('restaurants.deleted', false)
+        .order('id', { ascending: true })
+      if (restaurantId) query = query.eq('restaurant_id', restaurantId)
+      return query
+    })
     return data.map(menuToApp)
   },
 
@@ -149,9 +151,11 @@ export const restaurantService = {
       const all = await api.get('menuItems')
       return all.filter(m => m.deleted)
     }
-    const { data, error } = await supabase.from('menu_items').select('*')
-      .eq('deleted', true).order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('menu_items').select('*')
+        .eq('deleted', true)
+        .order('name').order('id', { ascending: true })
+    )
     return data.map(menuToApp)
   },
 

@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 import { localDateTime, fmtDT } from '../lib/datetime'
 
 function now() {
@@ -23,9 +23,12 @@ export const mealService = {
       const txs = await api.get('mealTransactions', { parentId })
       return txs.sort((a, b) => (b.datetime || b.date).localeCompare(a.datetime || a.date))
     }
-    const { data, error } = await supabase.from('meal_transactions').select('*')
-      .eq('parent_id', parentId).order('datetime', { ascending: false })
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('meal_transactions').select('*')
+        .eq('parent_id', parentId)
+        .order('datetime', { ascending: false })
+        .order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -34,9 +37,11 @@ export const mealService = {
       const txs = await api.get('mealTransactions')
       return txs.sort((a, b) => (b.datetime || b.date).localeCompare(a.datetime || a.date))
     }
-    const { data, error } = await supabase.from('meal_transactions').select('*')
-      .order('datetime', { ascending: false })
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('meal_transactions').select('*')
+        .order('datetime', { ascending: false })
+        .order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -59,8 +64,9 @@ export const mealService = {
       for (const t of txs) map[t.parentId] = (map[t.parentId] || 0) + t.amount
       return map
     }
-    const { data, error } = await supabase.from('parent_balances').select('*')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('parent_balances').select('*').order('parent_id', { ascending: true })
+    )
     const map = {}
     for (const r of data) map[r.parent_id] = Number(r.balance)
     return map
@@ -78,10 +84,12 @@ export const mealService = {
       }
       return map
     }
-    const { data, error } = await supabase.from('meal_transactions')
-      .select('parent_id, amount')
-      .lte('date', date)
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('meal_transactions')
+        .select('parent_id, amount')
+        .lte('date', date)
+        .order('id', { ascending: true })
+    )
     const map = {}
     for (const r of data) map[r.parent_id] = (map[r.parent_id] || 0) + Number(r.amount)
     return map

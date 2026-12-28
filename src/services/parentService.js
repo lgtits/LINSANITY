@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 
 const toApp = r => ({
   id: r.id,
@@ -31,9 +31,11 @@ export const parentService = {
       const all = await api.get('parents')
       return all.filter(p => !p.archived && !p.deleted)
     }
-    const { data, error } = await supabase.from('parents').select('*')
-      .eq('archived', false).eq('deleted', false).order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('parents').select('*')
+        .eq('archived', false).eq('deleted', false)
+        .order('name').order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -42,9 +44,11 @@ export const parentService = {
       const all = await api.get('parents')
       return all.filter(p => p.archived && !p.deleted)
     }
-    const { data, error } = await supabase.from('parents').select('*')
-      .eq('archived', true).eq('deleted', false).order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('parents').select('*')
+        .eq('archived', true).eq('deleted', false)
+        .order('name').order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -53,9 +57,11 @@ export const parentService = {
       const all = await api.get('parents')
       return all.filter(p => p.deleted)
     }
-    const { data, error } = await supabase.from('parents').select('*')
-      .eq('deleted', true).order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('parents').select('*')
+        .eq('deleted', true)
+        .order('name').order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 

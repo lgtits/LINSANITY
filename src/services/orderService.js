@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 import { localDate, fmtDT } from '../lib/datetime'
 
 function itemTotal(item) { return item.price * (item.qty || 1) }
@@ -42,8 +42,11 @@ const normalizeDemo = o => ({
 export const orderService = {
   async getAll() {
     if (isDemoMode) return (await api.get('orders')).map(normalizeDemo)
-    const { data, error } = await supabase.from('orders').select('*, order_items(*)')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('orders').select('*, order_items(*)')
+        .order('date', { ascending: false })
+        .order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -84,13 +87,15 @@ export const orderService = {
         (b.datetime || b.date || '').localeCompare(a.datetime || a.date || '')
       )
     }
-    const { data, error } = await supabase
-      .from('orders')
-      .select('*, order_items(*)')
-      .eq('staff_id', staffId)
-      .order('date', { ascending: false })
-      .order('datetime', { ascending: false })
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase
+        .from('orders')
+        .select('*, order_items(*)')
+        .eq('staff_id', staffId)
+        .order('date', { ascending: false })
+        .order('datetime', { ascending: false })
+        .order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 

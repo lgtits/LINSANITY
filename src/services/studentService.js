@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 
 // 家長姓名/電話為衍生欄位：supabase 用 join、demo 用 parents 拼接，單一真相在 parents
 const SELECT = '*, parents(name, phone)'
@@ -47,9 +47,11 @@ export const studentService = {
       const all = await api.get('students')
       return stitchParents(all.filter(s => !s.archived && !s.deleted))
     }
-    const { data, error } = await supabase.from('students').select(SELECT)
-      .eq('archived', false).eq('deleted', false).order('grade').order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('students').select(SELECT)
+        .eq('archived', false).eq('deleted', false)
+        .order('grade').order('name').order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -58,10 +60,12 @@ export const studentService = {
       const all = await api.get('students')
       return stitchParents(all.filter(s => !s.archived && !s.deleted && s.scheduleDays.includes(weekday)))
     }
-    const { data, error } = await supabase.from('students').select(SELECT)
-      .eq('archived', false).eq('deleted', false)
-      .filter('schedule_days', 'cs', `{${weekday}}`)
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('students').select(SELECT)
+        .eq('archived', false).eq('deleted', false)
+        .filter('schedule_days', 'cs', `{${weekday}}`)
+        .order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -70,9 +74,11 @@ export const studentService = {
       const all = await api.get('students')
       return stitchParents(all.filter(s => s.archived && !s.deleted))
     }
-    const { data, error } = await supabase.from('students').select(SELECT)
-      .eq('archived', true).eq('deleted', false).order('grade').order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('students').select(SELECT)
+        .eq('archived', true).eq('deleted', false)
+        .order('grade').order('name').order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 
@@ -81,9 +87,11 @@ export const studentService = {
       const all = await api.get('students')
       return stitchParents(all.filter(s => s.deleted))
     }
-    const { data, error } = await supabase.from('students').select(SELECT)
-      .eq('deleted', true).order('grade').order('name')
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('students').select(SELECT)
+        .eq('deleted', true)
+        .order('grade').order('name').order('id', { ascending: true })
+    )
     return data.map(toApp)
   },
 

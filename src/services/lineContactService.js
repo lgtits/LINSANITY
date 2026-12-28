@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 
 const toApp = r => ({
   userId: r.user_id,
@@ -19,9 +19,11 @@ const normalizeDemo = r => ({
 export const lineContactService = {
   async getAll() {
     if (isDemoMode) return (await api.get('lineContacts')).map(normalizeDemo)
-    const { data, error } = await supabase.from('line_contacts').select('*')
-      .order('updated_at', { ascending: false })
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('line_contacts').select('*')
+        .order('updated_at', { ascending: false })
+        .order('user_id', { ascending: true })
+    )
     return data.map(toApp)
   },
 

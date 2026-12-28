@@ -1,5 +1,5 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 import { localDateTime, fmtDT } from '../lib/datetime'
 
 function nowStr() {
@@ -53,9 +53,11 @@ export const broadcastService = {
       const logs = await api.get('broadcastLogs')
       return logs.sort((a, b) => b.sentAt.localeCompare(a.sentAt))
     }
-    const { data, error } = await supabase.from('broadcast_logs').select('*')
-      .order('sent_at', { ascending: false })
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('broadcast_logs').select('*')
+        .order('sent_at', { ascending: false })
+        .order('id', { ascending: true })
+    )
     return data.map(logToApp)
   },
 
