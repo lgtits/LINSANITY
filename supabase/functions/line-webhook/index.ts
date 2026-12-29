@@ -73,6 +73,18 @@ Deno.serve(async (req) => {
     for (const ev of events) {
       const userId = ev?.source?.userId
       if (!userId) continue
+
+      // 取消好友／封鎖：保留資料與綁定紀錄，僅標記為已封鎖
+      if (ev.type === 'unfollow') {
+        const now = new Date().toISOString()
+        await sb.from('line_contacts').update({
+          is_following: false,
+          unfollowed_at: now,
+          updated_at: now,
+        }).eq('user_id', userId)
+        continue
+      }
+
       if (ev.type !== 'follow' && ev.type !== 'message') continue
 
       const [profile, { data: existing }] = await Promise.all([
@@ -85,6 +97,8 @@ Deno.serve(async (req) => {
         display_name: profile?.displayName || existing?.display_name || '',
         picture_url: profile?.pictureUrl || existing?.picture_url || '',
         last_message: textMsg !== null ? textMsg : (existing?.last_message ?? null),
+        is_following: true,
+        unfollowed_at: null,
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id' })
 

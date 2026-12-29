@@ -637,8 +637,10 @@ const contactOptions = computed(() => {
   return contacts.value.map(c => {
     const isSelf = c.linkedParentId === form.value.id
     const tags = []
+    if (c.isFollowing === false) tags.push('已封鎖')
     if (!isSelf && c.linkedParentId && parentMap[c.linkedParentId]) tags.push(`已綁：${parentMap[c.linkedParentId]}`)
     if (c.linkedRestaurantId && restaurantMap[c.linkedRestaurantId]) tags.push(`餐廳：${restaurantMap[c.linkedRestaurantId]}`)
+    if (c.notes) tags.push(c.notes)
     const suffix = tags.length ? ` (${tags.join('、')})` : ''
     return { label: `${c.displayName || '(未命名)'}${suffix} ・ ${c.userId.slice(0, 12)}…`, value: c.userId }
   })

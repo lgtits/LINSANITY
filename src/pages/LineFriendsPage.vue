@@ -9,6 +9,7 @@
         <span class="status-pill">
           <span class="status-dot" />
           共 {{ lineUserRows.length }} 位 · 已綁定 {{ linkedCount }} · 未綁定 {{ unlinkedCount }}
+          <template v-if="unfollowedCount"> · 已封鎖 {{ unfollowedCount }}</template>
         </span>
       </div>
     </div>
@@ -21,7 +22,7 @@
           <input
             v-model="lineSearch"
             type="text"
-            placeholder="搜尋 LINE 名稱 / 家長 / 商家 / 學生..."
+            placeholder="搜尋 LINE 名稱 / 備註 / 家長 / 商家 / 學生..."
             class="filter-search-input"
           />
           <q-icon
@@ -90,7 +91,7 @@
     <template v-else-if="$q.screen.lt.md">
       <div v-for="c in lineFiltered" :key="c.userId" class="data-mobile-card q-mb-sm">
         <div class="row items-center no-wrap q-mb-xs">
-          <q-avatar size="38px" class="line-avatar q-mr-sm">
+          <q-avatar size="38px" class="line-avatar q-mr-sm" :class="{ 'line-avatar--dimmed': !c.isFollowing }">
             <img
               v-if="c.pictureUrl && !brokenAvatars[c.userId]"
               :src="c.pictureUrl"
@@ -100,7 +101,13 @@
             <q-icon v-else name="person" size="22px" class="line-avatar-icon" />
           </q-avatar>
           <div class="col" style="min-width: 0">
-            <div class="text-subtitle2 text-weight-bold ellipsis">{{ c.displayName || '(未命名)' }}</div>
+            <div class="row items-center no-wrap q-gutter-xs">
+              <span class="text-subtitle2 text-weight-bold ellipsis">{{ c.displayName || '(未命名)' }}</span>
+              <span v-if="!c.isFollowing" class="line-pill line-pill--blocked">
+                <q-icon name="block" size="11px" />已封鎖
+                <q-tooltip v-if="c.unfollowedAt">封鎖時間：{{ fmtDT(c.unfollowedAt) }}</q-tooltip>
+              </span>
+            </div>
             <div class="row items-center q-gutter-xs q-mt-xs">
               <span v-if="c.parentName" class="line-pill line-pill--linked">
                 <q-icon name="family_restroom" size="12px" />{{ c.parentName }}
@@ -112,6 +119,17 @@
             </div>
           </div>
           <div class="row items-center no-wrap q-gutter-xs q-ml-xs">
+            <q-btn
+              flat
+              round
+              dense
+              size="sm"
+              icon="edit_note"
+              class="row-icon-btn"
+              @click="openNotesDialog(c)"
+            >
+              <q-tooltip>編輯備註</q-tooltip>
+            </q-btn>
             <q-btn
               flat
               round
@@ -142,6 +160,9 @@
             {{ s.name }}
           </span>
         </div>
+        <div v-if="c.notes" class="mobile-notes-line q-mb-xs" @click="openNotesDialog(c)">
+          <q-icon name="sticky_note_2" size="13px" class="q-mr-xs" />{{ c.notes }}
+        </div>
         <div v-if="c.lastMessage" class="text-body2 text-grey-6 ellipsis">{{ c.lastMessage }}</div>
       </div>
     </template>
@@ -158,7 +179,7 @@
       >
         <template #body-cell-avatar="props">
           <q-td :props="props" class="text-center">
-            <q-avatar size="34px" class="line-avatar">
+            <q-avatar size="34px" class="line-avatar" :class="{ 'line-avatar--dimmed': !props.row.isFollowing }">
               <img
                 v-if="props.row.pictureUrl && !brokenAvatars[props.row.userId]"
                 :src="props.row.pictureUrl"
@@ -171,7 +192,13 @@
         </template>
         <template #body-cell-displayName="props">
           <q-td :props="props">
-            <span class="text-weight-bold">{{ props.row.displayName || '(未命名)' }}</span>
+            <div class="row items-center q-gutter-xs no-wrap">
+              <span class="text-weight-bold">{{ props.row.displayName || '(未命名)' }}</span>
+              <span v-if="!props.row.isFollowing" class="line-pill line-pill--blocked">
+                <q-icon name="block" size="11px" />已封鎖
+                <q-tooltip v-if="props.row.unfollowedAt">封鎖時間：{{ fmtDT(props.row.unfollowedAt) }}</q-tooltip>
+              </span>
+            </div>
           </q-td>
         </template>
         <template #body-cell-bindTarget="props">
@@ -205,6 +232,12 @@
             <span v-else class="text-grey-4">—</span>
           </q-td>
         </template>
+        <template #body-cell-notes="props">
+          <q-td :props="props">
+            <span v-if="props.row.notes" class="notes-cell-text">{{ props.row.notes }}</span>
+            <span v-else class="text-grey-4">—</span>
+          </q-td>
+        </template>
         <template #body-cell-lastMessage="props">
           <q-td :props="props">
             <span v-if="props.row.lastMessage" class="text-grey-7">{{ props.row.lastMessage }}</span>
@@ -214,6 +247,17 @@
         <template #body-cell-actions="props">
           <q-td :props="props" class="text-right">
             <div class="row items-center justify-end no-wrap q-gutter-xs">
+              <q-btn
+                flat
+                dense
+                round
+                size="sm"
+                icon="edit_note"
+                class="row-icon-btn"
+                @click="openNotesDialog(props.row)"
+              >
+                <q-tooltip>編輯備註</q-tooltip>
+              </q-btn>
               <q-btn
                 flat
                 dense
@@ -395,6 +439,74 @@
         </q-form>
       </q-card>
     </q-dialog>
+
+    <!-- ══════ 編輯備註 Dialog ══════ -->
+    <q-dialog v-model="showNotesDialog" persistent>
+      <q-card class="modern-dialog-card modern-dialog-card--bind">
+        <q-card-section class="modern-dialog-header">
+          <span class="text-subtitle1 text-weight-bold">編輯好友備註</span>
+          <q-space />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
+        </q-card-section>
+
+        <q-form @submit.prevent="saveNotes">
+          <q-card-section class="modern-dialog-body">
+            <div class="modern-dialog-section">
+              <div class="row items-center no-wrap">
+                <q-avatar size="36px" class="line-avatar q-mr-sm" :class="{ 'line-avatar--dimmed': notesTarget && !notesTarget.isFollowing }">
+                  <img
+                    v-if="notesTarget?.pictureUrl && !brokenAvatars[notesTarget?.userId]"
+                    :src="notesTarget.pictureUrl"
+                    referrerpolicy="no-referrer"
+                    @error="onAvatarError(notesTarget.userId)"
+                  />
+                  <q-icon v-else name="person" size="20px" class="line-avatar-icon" />
+                </q-avatar>
+                <div class="col" style="min-width: 0">
+                  <div class="row items-center no-wrap q-gutter-xs">
+                    <span class="text-subtitle2 text-weight-bold ellipsis">{{ notesTarget?.displayName || '(未命名)' }}</span>
+                    <span v-if="notesTarget && !notesTarget.isFollowing" class="line-pill line-pill--blocked">
+                      <q-icon name="block" size="11px" />已封鎖
+                    </span>
+                  </div>
+                  <div v-if="notesTarget?.unfollowedAt" class="text-caption text-grey-6">
+                    封鎖時間：{{ fmtDT(notesTarget.unfollowedAt) }}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="modern-dialog-section">
+              <q-input
+                v-model="notesDraft"
+                type="textarea"
+                rows="3"
+                outlined
+                autofocus
+                label="備註"
+                placeholder="例如：王小明媽媽、阿嬤帳號、已畢業封鎖..."
+                counter
+                maxlength="200"
+              />
+            </div>
+          </q-card-section>
+
+          <q-card-actions align="right" class="modern-dialog-footer">
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn
+              type="submit"
+              unelevated
+              no-caps
+              color="primary"
+              icon="save"
+              label="儲存備註"
+              :loading="savingNotes"
+              class="toolbar-btn-primary"
+            />
+          </q-card-actions>
+        </q-form>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -405,6 +517,7 @@ import { lineContactService } from '../services/lineContactService'
 import { parentService } from '../services/parentService'
 import { studentService } from '../services/studentService'
 import { restaurantService } from '../services/restaurantService'
+import { fmtDT } from '../lib/datetime'
 
 const $q = useQuasar()
 const loading = ref(true)
@@ -428,8 +541,9 @@ const lineColumns = [
   { name: 'displayName', label: 'LINE 名稱', field: 'displayName', align: 'left', sortable: true },
   { name: 'bindTarget', label: '綁定對象', field: 'parentName', align: 'left' },
   { name: 'students', label: '關聯學生', field: 'students', align: 'left' },
+  { name: 'notes', label: '備註', field: 'notes', align: 'left' },
   { name: 'lastMessage', label: '最後訊息', field: 'lastMessage', align: 'left' },
-  { name: 'actions', label: '操作', field: 'actions', align: 'right', style: 'width: 100px' },
+  { name: 'actions', label: '操作', field: 'actions', align: 'right', style: 'width: 128px' },
 ]
 
 const studentsByParent = computed(() => {
@@ -464,6 +578,9 @@ const linkedRestaurantCount = computed(() =>
 const unlinkedCount = computed(() =>
   lineUserRows.value.filter(c => !c.linkedParentId && !c.linkedRestaurantId).length
 )
+const unfollowedCount = computed(() =>
+  lineUserRows.value.filter(c => !c.isFollowing).length
+)
 
 const lineStatusOptions = computed(() => [
   { label: `全部 (${lineUserRows.value.length})`, value: 'all' },
@@ -471,6 +588,7 @@ const lineStatusOptions = computed(() => [
   { label: `已綁家長 (${linkedParentCount.value})`, value: 'parent' },
   { label: `已綁商家 (${linkedRestaurantCount.value})`, value: 'restaurant' },
   { label: `未綁定 (${unlinkedCount.value})`, value: 'unlinked' },
+  { label: `已封鎖 (${unfollowedCount.value})`, value: 'unfollowed' },
 ])
 
 const currentLineStatusLabel = computed(() => {
@@ -493,10 +611,12 @@ const lineFiltered = computed(() => {
   else if (lineStatusFilter.value === 'parent') list = list.filter(c => c.linkedParentId)
   else if (lineStatusFilter.value === 'restaurant') list = list.filter(c => c.linkedRestaurantId)
   else if (lineStatusFilter.value === 'unlinked') list = list.filter(c => !c.linkedParentId && !c.linkedRestaurantId)
+  else if (lineStatusFilter.value === 'unfollowed') list = list.filter(c => !c.isFollowing)
 
   if (q) {
     list = list.filter(c =>
       (c.displayName || '').toLowerCase().includes(q) ||
+      (c.notes || '').toLowerCase().includes(q) ||
       (c.parentName || '').toLowerCase().includes(q) ||
       (c.restaurantName || '').toLowerCase().includes(q) ||
       (c.lastMessage || '').toLowerCase().includes(q) ||
@@ -527,6 +647,35 @@ onMounted(async () => {
     loading.value = false
   }
 })
+
+// ── 編輯備註 Dialog ──
+const showNotesDialog = ref(false)
+const savingNotes = ref(false)
+const notesTarget = ref(null)
+const notesDraft = ref('')
+
+function openNotesDialog(c) {
+  notesTarget.value = c
+  notesDraft.value = c.notes || ''
+  showNotesDialog.value = true
+}
+
+async function saveNotes() {
+  const c = notesTarget.value
+  if (!c || savingNotes.value) return
+  savingNotes.value = true
+  try {
+    await lineContactService.updateNotes(c.userId, notesDraft.value)
+    const found = contacts.value.find(x => x.userId === c.userId)
+    if (found) found.notes = notesDraft.value.trim()
+    showNotesDialog.value = false
+    $q.notify({ message: '已更新好友備註', color: 'positive', icon: 'check' })
+  } catch (err) {
+    $q.notify({ message: `更新備註失敗：${err.message || err}`, color: 'negative', icon: 'error' })
+  } finally {
+    savingNotes.value = false
+  }
+}
 
 // ── 綁定家長／商家 Dialog ──
 const showLinkDialog = ref(false)
@@ -901,6 +1050,10 @@ function confirmUnlinkRestaurant(c) {
   background-color: #eaedf2;
   border: 1px solid #e2e5ea;
 }
+.line-avatar--dimmed {
+  opacity: 0.55;
+  filter: grayscale(40%);
+}
 .line-avatar-icon {
   color: #8c95a3;
 }
@@ -943,6 +1096,27 @@ function confirmUnlinkRestaurant(c) {
 .line-pill--teal {
   background-color: #e0f2f1;
   color: #00695c;
+}
+.line-pill--blocked {
+  background-color: #ffebee;
+  color: #c62828;
+}
+.notes-cell-text {
+  display: inline-block;
+  max-width: 220px;
+  color: #4b525e;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.mobile-notes-line {
+  display: inline-flex;
+  align-items: center;
+  font-size: 12.5px;
+  color: #5f6672;
+  background-color: #f4f6f8;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
 }
 .student-pill {
   display: inline-flex;
@@ -1116,6 +1290,17 @@ body.body--dark .line-pill--teal,
 body.body--dark .bound-chip--restaurant {
   background-color: rgba(38, 166, 154, 0.2);
   color: #80cbc4;
+}
+body.body--dark .line-pill--blocked {
+  background-color: rgba(244, 67, 54, 0.2);
+  color: #e57373;
+}
+body.body--dark .notes-cell-text {
+  color: #d0d3d8;
+}
+body.body--dark .mobile-notes-line {
+  background-color: #303132;
+  color: #b0b3b8;
 }
 body.body--dark .student-pill {
   background-color: color-mix(in srgb, var(--q-primary) 18%, #242526);

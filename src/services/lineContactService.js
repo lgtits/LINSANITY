@@ -8,12 +8,18 @@ const toApp = r => ({
   lastMessage: r.last_message ?? '',
   linkedParentId: r.linked_parent_id ?? null,
   linkedRestaurantId: r.linked_restaurant_id ?? null,
+  isFollowing: r.is_following !== false,
+  unfollowedAt: r.unfollowed_at ?? null,
+  notes: r.notes ?? '',
 })
 
 const normalizeDemo = r => ({
   ...r,
   linkedParentId: r.linkedParentId ?? null,
   linkedRestaurantId: r.linkedRestaurantId ?? null,
+  isFollowing: r.isFollowing !== false,
+  unfollowedAt: r.unfollowedAt ?? null,
+  notes: r.notes ?? '',
 })
 
 export const lineContactService = {
@@ -77,6 +83,22 @@ export const lineContactService = {
       return
     }
     const { error } = await supabase.from('line_contacts').update({ linked_restaurant_id: null }).eq('linked_restaurant_id', restaurantId)
+    if (error) throw error
+  },
+
+  async updateNotes(userId, notes) {
+    const clean = (notes ?? '').trim()
+    if (isDemoMode) {
+      await api.mutate('lineContacts', rows => {
+        const c = rows.find(x => x.userId === userId)
+        if (c) c.notes = clean
+      })
+      return
+    }
+    const { error } = await supabase
+      .from('line_contacts')
+      .update({ notes: clean, updated_at: new Date().toISOString() })
+      .eq('user_id', userId)
     if (error) throw error
   },
 }

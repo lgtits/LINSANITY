@@ -633,6 +633,7 @@ const contactOptions = computed(() => {
   const list = contacts.value.map(c => {
     const isSelf = c.linkedRestaurantId && c.linkedRestaurantId === rForm.value.id
     const tags = []
+    if (c.isFollowing === false) tags.push('已封鎖')
     if (!isSelf && c.linkedRestaurantId && restaurantMap[c.linkedRestaurantId]) {
       tags.push(`已綁餐廳：${restaurantMap[c.linkedRestaurantId]}`)
     }
@@ -640,7 +641,7 @@ const contactOptions = computed(() => {
       tags.push(`已綁家長：${parentMap[c.linkedParentId]}`)
     }
     const displayName = c.displayName || '(未命名)'
-    const caption = [...tags, c.lastMessage].filter(Boolean).join(' ・ ')
+    const caption = [...tags, c.notes, c.lastMessage].filter(Boolean).join(' ・ ')
     return {
       label: displayName,
       displayName,

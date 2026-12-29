@@ -270,11 +270,15 @@ create table line_contacts (
   last_message         text,
   linked_parent_id     text references parents(id) on delete set null,
   linked_restaurant_id text references restaurants(id) on delete set null,
+  is_following         boolean not null default true, -- false 表示對方已封鎖／取消好友
+  unfollowed_at        timestamptz,                   -- 最後一次取消好友的時間
+  notes                text not null default '',      -- 管理備註（人工註記用）
   created_at           timestamptz default now(),
   updated_at           timestamptz default now()
 );
 create index line_contacts_linked_idx     on line_contacts (linked_parent_id);
 create index line_contacts_restaurant_idx on line_contacts (linked_restaurant_id);
+create index line_contacts_following_idx  on line_contacts (is_following);
 
 -- ─────────────────────── 升年級紀錄 ───────────────────────
 create table promotion_logs (

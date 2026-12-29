@@ -32,6 +32,49 @@
           <template v-if="selectedSecIds.length"> ＋{{ selectedSecIds.length }} 次要</template>
         </span>
       </div>
+
+      <!-- 帳務通知日期膠囊（前一天／點日期開月曆／後一天） -->
+      <div v-if="broadcastType === 'expense'" class="toolbar-actions">
+        <div class="date-pill">
+          <q-btn flat round dense size="sm" icon="chevron_left" class="pill-nav-btn" @click="shiftDate(-1)" />
+          <div class="date-trigger">
+            <span class="date-main">{{ expenseDate }}</span>
+            <span v-if="weekdayText" class="date-weekday">{{ weekdayText }}</span>
+            <q-popup-proxy ref="datePopupRef" cover transition-show="scale" transition-hide="scale">
+              <q-date
+                :model-value="expenseDate"
+                mask="YYYY-MM-DD"
+                :options="dateOptions"
+                @update:model-value="onDatePick"
+              >
+                <div class="row items-center justify-end">
+                  <q-btn v-close-popup label="關閉" color="primary" flat />
+                </div>
+              </q-date>
+            </q-popup-proxy>
+          </div>
+          <q-btn
+            flat
+            round
+            dense
+            size="sm"
+            icon="chevron_right"
+            class="pill-nav-btn"
+            :disable="expenseDate >= today"
+            @click="shiftDate(1)"
+          />
+        </div>
+
+        <q-btn
+          v-if="expenseDate !== today"
+          flat
+          no-caps
+          dense
+          label="今天"
+          class="toolbar-btn-ghost"
+          @click="goToToday"
+        />
+      </div>
     </div>
 
     <div class="row q-col-gutter-md">
@@ -280,18 +323,11 @@
 
         <!-- 帳務通知 -->
         <div v-else class="panel-card">
-          <div class="panel-card-head row items-center justify-between q-gutter-sm">
+          <div class="panel-card-head row items-center justify-between">
             <span class="text-subtitle2 text-weight-bold">帳務通知預覽</span>
-            <div class="filter-date-box is-filled">
-              <q-icon name="event" size="15px" class="filter-search-icon" />
-              <input
-                v-model="expenseDate"
-                type="date"
-                :max="today"
-                class="filter-date-input"
-                @change="onDateChange"
-              />
-            </div>
+            <span class="text-caption text-grey-6">
+              {{ expenseDate }}<template v-if="weekdayText">（{{ weekdayText }}）</template>
+            </span>
           </div>
 
           <div class="panel-card-body">
@@ -320,7 +356,7 @@
             </div>
           </div>
 
-          <div class="panel-card-foot row items-center q-gutter-sm">
+          <div class="panel-card-foot row items-center" style="gap: 8px">
             <div class="text-caption text-grey-6 col">
               每位家長收到名下孩子合併的費用明細，可逐筆編輯
             </div>
@@ -386,8 +422,44 @@ const selectedSecIds = ref([])        // 選定要一併發送次要家長的 pa
 const selectedTemplateId = ref(null)
 const customMessage = ref('')
 const today = localDate()
+const todaySlash = today.replaceAll('-', '/')
 const expenseDate = ref(today)
+const datePopupRef = ref(null)
 const expenseMsgs = ref({})
+
+const weekdayNames = { 0: '週日', 1: '週一', 2: '週二', 3: '週三', 4: '週四', 5: '週五', 6: '週六' }
+const weekdayText = computed(() =>
+  expenseDate.value ? (weekdayNames[new Date(expenseDate.value + 'T00:00:00').getDay()] ?? '') : ''
+)
+
+function dateOptions(d) {
+  return d <= todaySlash
+}
+
+function onDatePick(val) {
+  datePopupRef.value?.hide()
+  if (!val || val === expenseDate.value) return
+  expenseDate.value = val
+  onDateChange()
+}
+
+function shiftDate(delta) {
+  const base = expenseDate.value ? new Date(expenseDate.value + 'T00:00:00') : new Date()
+  base.setDate(base.getDate() + delta)
+  const y = base.getFullYear()
+  const m = String(base.getMonth() + 1).padStart(2, '0')
+  const d = String(base.getDate()).padStart(2, '0')
+  const next = `${y}-${m}-${d}`
+  if (next > today) return
+  expenseDate.value = next
+  onDateChange()
+}
+
+function goToToday() {
+  if (expenseDate.value === today) return
+  expenseDate.value = today
+  onDateChange()
+}
 
 async function fetchDateData(date) {
   ;[balances.value, dateOrders.value, allTransactions.value] = await Promise.all([
@@ -686,11 +758,52 @@ async function sendExpense() {
   background-color: #f8f9fb;
   border: 1px solid #e6e8ec;
 }
-.toolbar-left {
+.toolbar-left,
+.toolbar-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.date-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background-color: #ffffff;
+  border: 1px solid #dfe3e8;
+}
+.pill-nav-btn {
+  color: #5f6672;
+}
+.date-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.date-main {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #26292e;
+}
+.date-weekday {
+  font-size: 12px;
+  font-weight: 500;
+  color: #6b7280;
+}
+.toolbar-btn-ghost {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--q-primary);
 }
 .toolbar-title {
   font-size: 15px;
@@ -860,24 +973,6 @@ async function sendExpense() {
   flex-shrink: 0;
   border-radius: 50%;
   padding: 1px;
-}
-.filter-date-box {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 34px;
-  padding: 0 10px;
-  border-radius: 8px;
-  background-color: #ffffff;
-  border: 1px solid #dfe3e8;
-}
-.filter-date-input {
-  border: none;
-  outline: none;
-  background: transparent;
-  font-size: 13px;
-  color: #26292e;
-  font-family: inherit;
 }
 .filter-pill {
   display: inline-flex;
@@ -1059,13 +1154,18 @@ body.body--dark .target-chip--secondary {
 body.body--dark .expense-target-block {
   border-color: #3a3b3c;
 }
-body.body--dark .filter-date-box {
-  background-color: #262729;
+body.body--dark .date-pill {
+  background-color: #1c1d1e;
   border-color: #3a3b3c;
 }
-body.body--dark .filter-date-input {
+body.body--dark .pill-nav-btn {
+  color: #b0b3b8;
+}
+body.body--dark .date-main {
   color: #e4e6eb;
-  color-scheme: dark;
+}
+body.body--dark .date-weekday {
+  color: #9a9da1;
 }
 body.body--dark .bubble-preview {
   background: #6bbf59;
