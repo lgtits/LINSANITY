@@ -1,1 +1,0 @@
-import{_n as e}from"./index-CI986tQb.js";function t(){return e(`_q_`)}export{t};
