@@ -62,27 +62,44 @@ Deno.serve(async (req) => {
     // 分批並行發送（每次最多 10 筆），避免人數多時串行發送造成 Edge Function 逾時
     const BATCH_SIZE = 10
     const results = new Array(records.length)
+    const notifiedTxIdSet = new Set<string>()
     for (let i = 0; i < records.length; i += BATCH_SIZE) {
       const slice = records.slice(i, i + BATCH_SIZE)
       const batchResults = await Promise.all(
         slice.map(async (r) => {
-          if (!r.lineUserId) {
-            return { ...r, status: 'failed', error: '未填 LINE ID' }
+          const { transactionIds, ...logRecord } = r
+          if (!logRecord.lineUserId) {
+            return { result: { ...logRecord, status: 'failed', error: '未填 LINE ID' }, txIds: [] }
           }
           if (!LINE_TOKEN) {
-            return { ...r, status: 'simulated' } // 尚未接 LINE token
+            return {
+              result: { ...logRecord, status: 'simulated' }, // 尚未接 LINE token
+              txIds: Array.isArray(transactionIds) ? transactionIds : [],
+            }
           }
-          const res = await pushToLine(r.lineUserId, r.message)
-          return res.ok ? { ...r, status: 'success' } : { ...r, status: 'failed', error: res.error }
+          const res = await pushToLine(logRecord.lineUserId, logRecord.message)
+          return res.ok
+            ? {
+                result: { ...logRecord, status: 'success' },
+                txIds: Array.isArray(transactionIds) ? transactionIds : [],
+              }
+            : {
+                result: { ...logRecord, status: 'failed', error: res.error },
+                txIds: [],
+              }
         }),
       )
       for (let j = 0; j < batchResults.length; j++) {
-        results[i + j] = batchResults[j]
+        results[i + j] = batchResults[j].result
+        for (const txId of batchResults[j].txIds) {
+          if (typeof txId === 'string' && txId) notifiedTxIdSet.add(txId)
+        }
       }
     }
 
     const successCount = results.filter((r) => r.status === 'success' || r.status === 'simulated').length
     const failCount = results.length - successCount
+    const sentAt = nowTaipei()
 
     // 由 Edge Function（service role）寫 log，紀錄真實結果
     const sb = createClient(SUPABASE_URL, SERVICE_KEY)
@@ -90,7 +107,7 @@ Deno.serve(async (req) => {
       .from('broadcast_logs')
       .insert({
         type,
-        sent_at: nowTaipei(),
+        sent_at: sentAt,
         recipient_count: results.length,
         success_count: successCount,
         fail_count: failCount,
@@ -100,7 +117,26 @@ Deno.serve(async (req) => {
       .single()
     if (error) return json({ error: error.message }, 500)
 
-    return json({ successCount, failCount, simulated: !LINE_TOKEN, log })
+    // 帳務通知成功送出後，將涵蓋的交易紀錄標記為已通知（僅更新尚未標記的筆數）
+    let notifiedMarked = true
+    if (type === 'expense' && notifiedTxIdSet.size > 0) {
+      const allIds = Array.from(notifiedTxIdSet)
+      const CHUNK_SIZE = 200
+      for (let i = 0; i < allIds.length; i += CHUNK_SIZE) {
+        const chunk = allIds.slice(i, i + CHUNK_SIZE)
+        const { error: markErr } = await sb
+          .from('meal_transactions')
+          .update({ notified_at: sentAt })
+          .in('id', chunk)
+          .is('notified_at', null)
+        if (markErr) {
+          notifiedMarked = false
+          console.error('Failed to mark meal_transactions notified_at:', markErr.message)
+        }
+      }
+    }
+
+    return json({ successCount, failCount, simulated: !LINE_TOKEN, log, notifiedMarked })
   } catch (e) {
     return json({ error: String(e) }, 500)
   }

@@ -1,6 +1,7 @@
 import { api } from '../lib/api'
 import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 import { localDateTime, fmtDT } from '../lib/datetime'
+import { mealService } from './mealService'
 
 function nowStr() {
   return localDateTime()
@@ -77,14 +78,22 @@ export const broadcastService = {
     return data.map(logToApp)
   },
 
-  // records: [{ parentId, parentName, lineUserId, message }]
+  // records: [{ parentId, parentName, lineUserId, message, transactionIds? }]
   // 回傳 { successCount, failCount, log }
   async send({ type, records }) {
     if (isDemoMode) {
       // demo：無 Edge Function，模擬發送（有 LINE ID 視為成功，沒有則失敗）
-      const results = records.map(r => r.lineUserId
-        ? { ...r, status: 'simulated' }
-        : { ...r, status: 'failed', error: '未填 LINE ID' })
+      const notifiedIds = []
+      const results = records.map(r => {
+        const { transactionIds, ...logRecord } = r
+        if (logRecord.lineUserId) {
+          if (type === 'expense' && Array.isArray(transactionIds)) {
+            notifiedIds.push(...transactionIds)
+          }
+          return { ...logRecord, status: 'simulated' }
+        }
+        return { ...logRecord, status: 'failed', error: '未填 LINE ID' }
+      })
       const successCount = results.filter(r => r.status !== 'failed').length
       const failCount = results.length - successCount
       const log = await api.post('broadcastLogs', {
@@ -93,6 +102,9 @@ export const broadcastService = {
         successCount, failCount,
         records: results
       })
+      if (type === 'expense' && notifiedIds.length) {
+        await mealService.markNotified(notifiedIds)
+      }
       return { successCount, failCount, simulated: true, log }
     }
     // supabase：交給 Edge Function 實際打 LINE 並寫 log（service role）
@@ -101,6 +113,22 @@ export const broadcastService = {
     })
     if (error) throw error
     if (data?.error) throw new Error(data.error)
-    return data   // { successCount, failCount, simulated, log }
+
+    // 備援：若 Edge Function 尚未重新部署或標記失敗，由前端補標已成功送出者的交易
+    if (type === 'expense' && !data?.notifiedMarked) {
+      const logRecords = data?.log?.records || []
+      const fallbackIds = []
+      records.forEach((rec, idx) => {
+        const status = logRecords[idx]?.status
+        if ((status === 'success' || status === 'simulated') && Array.isArray(rec.transactionIds)) {
+          fallbackIds.push(...rec.transactionIds)
+        }
+      })
+      if (fallbackIds.length) {
+        await mealService.markNotified(fallbackIds)
+      }
+    }
+
+    return data   // { successCount, failCount, simulated, log, notifiedMarked }
   }
 }

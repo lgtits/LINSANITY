@@ -143,18 +143,20 @@ create index order_items_order_idx on order_items (order_id);
 -- deduct：amount 負、student_id 標記是哪個孩子吃的
 -- refund：amount 負、student_id 為 null（退費給家長，現金退回）
 create table meal_transactions (
-  id         text primary key default gen_random_uuid()::text,
-  parent_id  text not null references parents(id),                       -- NOT NULL：刪家長前需先刪交易（應用層處理）
-  student_id text references students(id) on delete set null,
-  type       text not null check (type in ('topup','deduct','refund')),
-  amount     numeric(10,2) not null,
-  note       text,
-  date       date not null,
-  datetime   timestamptz,
-  created_at timestamptz default now()
+  id          text primary key default gen_random_uuid()::text,
+  parent_id   text not null references parents(id),                       -- NOT NULL：刪家長前需先刪交易（應用層處理）
+  student_id  text references students(id) on delete set null,
+  type        text not null check (type in ('topup','deduct','refund')),
+  amount      numeric(10,2) not null,
+  note        text,
+  date        date not null,
+  datetime    timestamptz,
+  notified_at timestamptz,                                                -- 帳務通知實際送出時間（NULL = 尚未通知）
+  created_at  timestamptz default now()
 );
-create index meal_tx_parent_idx  on meal_transactions (parent_id);
-create index meal_tx_student_idx on meal_transactions (student_id);
+create index meal_tx_parent_idx     on meal_transactions (parent_id);
+create index meal_tx_student_idx    on meal_transactions (student_id);
+create index meal_tx_unnotified_idx on meal_transactions (parent_id, date) where notified_at is null;
 
 -- 家長餘額（衍生視圖，前端 getAllBalances 可改查這裡）
 create view parent_balances as

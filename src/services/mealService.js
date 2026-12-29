@@ -14,13 +14,20 @@ const toApp = r => ({
   amount: Number(r.amount),
   note: r.note,
   date: r.date,
-  datetime: r.datetime ? fmtDT(r.datetime) : r.date
+  datetime: r.datetime ? fmtDT(r.datetime) : r.date,
+  notifiedAt: r.notified_at ? fmtDT(r.notified_at) : null
+})
+
+// Demo 舊假資料沒填 notifiedAt 欄位時視為已通知；新建立的交易明確為 null（未通知）
+const normalizeDemoTx = t => ({
+  ...t,
+  notifiedAt: t.notifiedAt === undefined ? (t.datetime || t.date || null) : t.notifiedAt
 })
 
 export const mealService = {
   async getTransactions(parentId) {
     if (isDemoMode) {
-      const txs = await api.get('mealTransactions', { parentId })
+      const txs = (await api.get('mealTransactions', { parentId })).map(normalizeDemoTx)
       return txs.sort((a, b) => (b.datetime || b.date).localeCompare(a.datetime || a.date))
     }
     const data = await fetchAllRows(() =>
@@ -34,7 +41,7 @@ export const mealService = {
 
   async getAllTransactions() {
     if (isDemoMode) {
-      const txs = await api.get('mealTransactions')
+      const txs = (await api.get('mealTransactions')).map(normalizeDemoTx)
       return txs.sort((a, b) => (b.datetime || b.date).localeCompare(a.datetime || a.date))
     }
     const data = await fetchAllRows(() =>
@@ -101,7 +108,8 @@ export const mealService = {
       return api.post('mealTransactions', {
         parentId, type: 'topup',
         amount: Math.abs(amount), note,
-        date: dt.slice(0, 10), datetime: dt
+        date: dt.slice(0, 10), datetime: dt,
+        notifiedAt: null
       })
     }
     const { data, error } = await supabase.from('meal_transactions').insert({
@@ -122,7 +130,7 @@ export const mealService = {
       date: dt.slice(0, 10), datetime: dt
     }
     if (isDemoMode) {
-      return api.post('mealTransactions', { parentId, ...row })
+      return api.post('mealTransactions', { parentId, ...row, notifiedAt: null })
     }
     const { data, error } = await supabase.from('meal_transactions')
       .insert({ parent_id: parentId, ...row }).select().single()
@@ -137,7 +145,8 @@ export const mealService = {
         parentId, studentId, type: 'deduct',
         amount: -Math.abs(amount), note,
         date: date || dt.slice(0, 10),
-        datetime: date ? `${date} ${dt.slice(11)}` : dt
+        datetime: date ? `${date} ${dt.slice(11)}` : dt,
+        notifiedAt: null
       })
     }
     const { data, error } = await supabase.from('meal_transactions').insert({
@@ -148,5 +157,55 @@ export const mealService = {
     }).select().single()
     if (error) throw error
     return toApp(data)
+  },
+
+  // 將指定交易紀錄標記為已透過帳務通知送出（僅更新尚未標記者）
+  async markNotified(ids) {
+    const uniqueIds = [...new Set((ids || []).filter(Boolean))]
+    if (!uniqueIds.length) return
+    const ts = now()
+    if (isDemoMode) {
+      const idSet = new Set(uniqueIds)
+      await api.mutate('mealTransactions', list => {
+        for (const tx of list) {
+          if (idSet.has(tx.id) && !tx.notifiedAt) tx.notifiedAt = ts
+        }
+      })
+      return
+    }
+    const CHUNK_SIZE = 200
+    for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+      const chunk = uniqueIds.slice(i, i + CHUNK_SIZE)
+      const { error } = await supabase
+        .from('meal_transactions')
+        .update({ notified_at: ts })
+        .in('id', chunk)
+        .is('notified_at', null)
+      if (error) throw error
+    }
+  },
+
+  // 將指定家長在指定日期（不含當日）以前的未通知交易標記為已通知（首次綁定 LINE 時防呆用）
+  async markNotifiedBefore(parentId, beforeDate) {
+    if (!parentId || !beforeDate) return
+    const ts = now()
+    if (isDemoMode) {
+      await api.mutate('mealTransactions', list => {
+        for (const tx of list) {
+          const txDate = (tx.date || tx.datetime || '').slice(0, 10)
+          if (tx.parentId === parentId && !tx.notifiedAt && txDate && txDate < beforeDate) {
+            tx.notifiedAt = ts
+          }
+        }
+      })
+      return
+    }
+    const { error } = await supabase
+      .from('meal_transactions')
+      .update({ notified_at: ts })
+      .eq('parent_id', parentId)
+      .lt('date', beforeDate)
+      .is('notified_at', null)
+    if (error) throw error
   }
 }

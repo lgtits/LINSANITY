@@ -57,6 +57,29 @@ export const orderService = {
     return data.map(toApp)
   },
 
+  async getByDates(dates) {
+    const uniqueDates = [...new Set((dates || []).filter(Boolean))]
+    if (!uniqueDates.length) return []
+    if (isDemoMode) {
+      const dateSet = new Set(uniqueDates)
+      const [hist, todayList] = await Promise.all([api.get('orders'), api.get('todayOrders')])
+      const byId = new Map()
+      for (const o of [...hist, ...todayList]) {
+        if (dateSet.has(o.date)) byId.set(o.id, normalizeDemo(o))
+      }
+      return [...byId.values()]
+    }
+    const data = await fetchAllRows(() =>
+      supabase
+        .from('orders')
+        .select('*, order_items(*)')
+        .in('date', uniqueDates)
+        .order('date', { ascending: true })
+        .order('id', { ascending: true })
+    )
+    return data.map(toApp)
+  },
+
   async getToday() {
     if (isDemoMode) return (await api.get('todayOrders')).map(normalizeDemo)
     const { data, error } = await supabase.from('orders').select('*, order_items(*)').eq('date', today())

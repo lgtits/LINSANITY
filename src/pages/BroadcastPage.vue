@@ -160,6 +160,40 @@
                 />
                 <span>當日有異動</span>
               </button>
+
+              <!-- 包含未通知記錄切換膠囊（僅帳務通知且為今日時顯示） -->
+              <button
+                v-if="broadcastType === 'expense' && isViewingToday"
+                type="button"
+                class="filter-pill"
+                :class="{ 'is-active': includeUnnotified }"
+                @click="includeUnnotified = !includeUnnotified"
+              >
+                <q-icon
+                  :name="includeUnnotified ? 'check_circle' : 'radio_button_unchecked'"
+                  size="14px"
+                  class="filter-pill-icon"
+                />
+                <span>包含未通知記錄</span>
+                <span v-if="prevUnnotifiedParentCount > 0" class="pill-count-badge">
+                  {{ prevUnnotifiedParentCount }}
+                </span>
+              </button>
+
+              <!-- 隱藏未綁定 LINE 家長切換膠囊 -->
+              <button
+                type="button"
+                class="filter-pill"
+                :class="{ 'is-active': hideUnboundLine }"
+                @click="hideUnboundLine = !hideUnboundLine"
+              >
+                <q-icon
+                  :name="hideUnboundLine ? 'check_circle' : 'radio_button_unchecked'"
+                  size="14px"
+                  class="filter-pill-icon"
+                />
+                <span>隱藏未綁定 LINE</span>
+              </button>
             </div>
           </div>
 
@@ -184,6 +218,13 @@
                   <q-item-label class="row items-center q-gutter-xs">
                     <span class="text-weight-medium">{{ p.name }}</span>
                     <span v-if="!p.lineUserId" class="warn-pill">未填 LINE</span>
+                    <span
+                      v-if="unnotifiedActive && prevUnnotifiedByParent[p.id]?.length"
+                      class="unnotified-pill"
+                    >
+                      含先前未通知
+                      <q-tooltip>未通知日期：{{ prevUnnotifiedDatesText(p.id) }}</q-tooltip>
+                    </span>
                   </q-item-label>
                   <q-item-label style="font-size: 12px" class="text-grey-6">
                     {{ p.children.map(c => c.name).join('、') || '無在籍學生' }}
@@ -410,6 +451,7 @@ const parents = ref([])
 const students = ref([])
 const balances = ref({})
 const dateOrders = ref([])
+const prevUnnotifiedOrders = ref([])
 const allTransactions = ref([])
 const templates = ref([])
 
@@ -417,6 +459,8 @@ const broadcastType = ref('expense')
 const parentSearch = ref('')
 const gradeFilter = ref(null)
 const onlyTodayActivity = ref(true)
+const includeUnnotified = ref(true)
+const hideUnboundLine = ref(false)
 const selectedIds = ref([])           // 選定的主要家長 parentId
 const selectedSecIds = ref([])        // 選定要一併發送次要家長的 parentId
 const selectedTemplateId = ref(null)
@@ -426,6 +470,15 @@ const todaySlash = today.replaceAll('-', '/')
 const expenseDate = ref(today)
 const datePopupRef = ref(null)
 const expenseMsgs = ref({})
+
+const isViewingToday = computed(() => expenseDate.value === today)
+const unnotifiedActive = computed(() =>
+  broadcastType.value === 'expense' && isViewingToday.value && includeUnnotified.value
+)
+
+function txDateOf(tx) {
+  return (tx.date || tx.datetime || '').slice(0, 10)
+}
 
 const weekdayNames = { 0: '週日', 1: '週一', 2: '週二', 3: '週三', 4: '週四', 5: '週五', 6: '週六' }
 const weekdayText = computed(() =>
@@ -467,13 +520,28 @@ async function fetchDateData(date) {
     orderService.getByDate(date),
     mealService.getAllTransactions()
   ])
+  if (date === today) {
+    const prevDeductDates = [...new Set(
+      allTransactions.value
+        .filter(tx => !tx.notifiedAt && tx.type === 'deduct' && txDateOf(tx) < date)
+        .map(txDateOf)
+        .filter(Boolean)
+    )]
+    prevUnnotifiedOrders.value = prevDeductDates.length
+      ? await orderService.getByDates(prevDeductDates)
+      : []
+  } else {
+    prevUnnotifiedOrders.value = []
+  }
 }
 
 async function onDateChange() {
+  selectedIds.value = []
+  selectedSecIds.value = []
+  expenseMsgs.value = {}
   loading.value = true
   try {
     await fetchDateData(expenseDate.value)
-    refreshExpenseMsgs()
   } finally {
     loading.value = false
   }
@@ -494,6 +562,12 @@ onMounted(async () => {
 
 const gradeFilterOptions = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(n => ({ label: `${n}年級`, value: n }))
 
+const studentById = computed(() => {
+  const map = {}
+  for (const s of students.value) map[s.id] = s
+  return map
+})
+
 // 每位家長名下在籍學生
 const childrenByParent = computed(() => {
   const map = {}
@@ -509,24 +583,66 @@ const parentRows = computed(() =>
   parents.value.map(p => ({ ...p, children: childrenByParent.value[p.id] || [] }))
 )
 
-// 選定日期有點餐消費或儲值的家長 id 集合
+// 選定日期有點餐消費、儲值或退費的家長 id 集合
 const parentsWithDateActivity = computed(() => {
   const ids = new Set()
   for (const o of dateOrders.value) {
     if (o.isStaff) continue
-    const pid = o.parentId || (o.studentId ? students.value.find(s => s.id === o.studentId)?.parentId : null)
+    const pid = o.parentId || (o.studentId ? studentById.value[o.studentId]?.parentId : null)
     if (pid) ids.add(pid)
   }
   for (const tx of allTransactions.value) {
-    const txDate = (tx.datetime || tx.date || '').slice(0, 10)
-    if (txDate === expenseDate.value) ids.add(tx.parentId)
+    if (txDateOf(tx) === expenseDate.value) ids.add(tx.parentId)
   }
   return ids
 })
 
+// 今日之前（date < today）尚未通知的交易，依 parentId 分組（時間升冪）
+const prevUnnotifiedByParent = computed(() => {
+  if (!isViewingToday.value) return {}
+  const map = {}
+  for (const tx of allTransactions.value) {
+    if (tx.notifiedAt) continue
+    const txDate = txDateOf(tx)
+    if (!txDate || txDate >= expenseDate.value) continue
+    if (!map[tx.parentId]) map[tx.parentId] = []
+    map[tx.parentId].push(tx)
+  }
+  for (const list of Object.values(map)) {
+    list.sort((a, b) => (a.datetime || a.date || '').localeCompare(b.datetime || b.date || ''))
+  }
+  return map
+})
+
+function hasAnyLine(p) {
+  return Boolean(p.lineUserId || p.secondaryLineUserId)
+}
+
+// 在籍家長中有「今日之前未通知紀錄」的人數（隨「隱藏未綁定 LINE」連動）
+const prevUnnotifiedParentCount = computed(() =>
+  parents.value.filter(p =>
+    (!hideUnboundLine.value || hasAnyLine(p)) &&
+    Boolean(prevUnnotifiedByParent.value[p.id]?.length)
+  ).length
+)
+
+function prevUnnotifiedDatesText(parentId) {
+  const txs = prevUnnotifiedByParent.value[parentId] || []
+  const dates = [...new Set(txs.map(txDateOf))].sort()
+  return dates.map(d => d.slice(5).replace('-', '/')).join('、')
+}
+
 const filteredParents = computed(() => {
   let list = parentRows.value
-  if (onlyTodayActivity.value) list = list.filter(p => parentsWithDateActivity.value.has(p.id))
+  if (hideUnboundLine.value) {
+    list = list.filter(hasAnyLine)
+  }
+  if (onlyTodayActivity.value) {
+    list = list.filter(p =>
+      parentsWithDateActivity.value.has(p.id) ||
+      (unnotifiedActive.value && Boolean(prevUnnotifiedByParent.value[p.id]?.length))
+    )
+  }
   if (gradeFilter.value !== null) list = list.filter(p => p.children.some(c => c.grade === gradeFilter.value))
   const q = parentSearch.value.trim().toLowerCase()
   if (q) list = list.filter(p =>
@@ -595,10 +711,15 @@ function toggleSecondary(id) {
 }
 
 function selectAll() {
-  // 全選目前篩選出的家長（含未填 LINE，可預覽；送出時系統會標未填者失敗）
-  selectedIds.value = filteredParents.value.map(p => p.id)
-  // 一併勾選有設次要家長者的次要
-  selectedSecIds.value = filteredParents.value.filter(p => p.secondaryName || p.secondaryLineUserId).map(p => p.id)
+  if (hideUnboundLine.value) {
+    // 隱藏未綁定模式：只全選實際填有 LINE 的主要／次要對象
+    selectedIds.value = filteredParents.value.filter(p => p.lineUserId).map(p => p.id)
+    selectedSecIds.value = filteredParents.value.filter(p => p.secondaryLineUserId).map(p => p.id)
+  } else {
+    // 顯示全部模式：全選目前篩選出的家長（含未填 LINE，可預覽；送出時系統會標未填者失敗）
+    selectedIds.value = filteredParents.value.map(p => p.id)
+    selectedSecIds.value = filteredParents.value.filter(p => p.secondaryName || p.secondaryLineUserId).map(p => p.id)
+  }
 }
 
 function clearAll() {
@@ -612,40 +733,91 @@ function applyTemplate(id) {
   if (tpl) customMessage.value = tpl.content
 }
 
-// 選定日期的訂單
-function ordersOf(studentId) {
-  return dateOrders.value.filter(o => o.studentId === studentId)
-}
-
 // 選定日期儲值，依 parentId 分組
 const dateTopupsByParent = computed(() => {
   const map = {}
   for (const tx of allTransactions.value) {
     if (tx.type !== 'topup') continue
-    const txDate = (tx.datetime || tx.date || '').slice(0, 10)
-    if (txDate !== expenseDate.value) continue
+    if (txDateOf(tx) !== expenseDate.value) continue
     if (!map[tx.parentId]) map[tx.parentId] = []
     map[tx.parentId].push({ amount: tx.amount, note: tx.note || '' })
   }
   return map
 })
 
-// 家長層級的餐費通知：合併名下孩子當日「餐點明細 + 金額」+ 儲值 + 餘額
-// displayName：訊息開頭的稱呼；次要家長帶入自己的名字，其餘帳單內容仍是同一家庭
-function buildExpenseMsg(parent, displayName = parent.name) {
+// 選定日期退費，依 parentId 分組
+const dateRefundsByParent = computed(() => {
+  const map = {}
+  for (const tx of allTransactions.value) {
+    if (tx.type !== 'refund') continue
+    if (txDateOf(tx) !== expenseDate.value) continue
+    if (!map[tx.parentId]) map[tx.parentId] = []
+    map[tx.parentId].push({ amount: tx.amount, note: tx.note || '' })
+  }
+  return map
+})
+
+// 選定日期扣款（deduct），依 parentId 分組
+const dateDeductsByParent = computed(() => {
+  const map = {}
+  for (const tx of allTransactions.value) {
+    if (tx.type !== 'deduct') continue
+    if (txDateOf(tx) !== expenseDate.value) continue
+    if (!map[tx.parentId]) map[tx.parentId] = []
+    map[tx.parentId].push(tx)
+  }
+  return map
+})
+
+// 找出沒有對應現存訂單的扣款（例如訂單已被刪除但分類帳仍留有扣款紀錄）
+function findUncoveredDeducts(deductTxs, ordersList) {
+  const remainingOrders = [...ordersList]
+  const uncovered = []
+  for (const dtx of deductTxs) {
+    const note = dtx.note || ''
+    const absAmt = Math.abs(dtx.amount)
+    const sameStudent = o => (o.studentId || null) === (dtx.studentId || null)
+
+    let idx = remainingOrders.findIndex(
+      o => sameStudent(o) && o.restaurantName && note.startsWith(`${o.restaurantName} -`) && o.total === absAmt
+    )
+    if (idx === -1) {
+      idx = remainingOrders.findIndex(
+        o => sameStudent(o) && o.restaurantName && note.startsWith(`${o.restaurantName} -`)
+      )
+    }
+    if (idx === -1) {
+      idx = remainingOrders.findIndex(o => sameStudent(o) && o.total === absAmt)
+    }
+
+    if (idx !== -1) {
+      remainingOrders.splice(idx, 1)
+    } else {
+      uncovered.push({
+        amount: dtx.amount,
+        note,
+        studentName: dtx.studentId ? (studentById.value[dtx.studentId]?.name || '') : ''
+      })
+    }
+  }
+  return uncovered
+}
+
+// 依訂單清單整理家長名下孩子（含已封存／已刪除學生）的餐點彙總
+function buildKidsFromOrders(parentId, ordersList) {
   const seenStudentIds = new Set()
   const kids = []
-  for (const kid of childrenByParent.value[parent.id] || []) {
+  for (const kid of childrenByParent.value[parentId] || []) {
     seenStudentIds.add(kid.id)
-    const kidOrders = ordersOf(kid.id)
+    const kidOrders = ordersList.filter(o => o.studentId === kid.id)
     if (kidOrders.length) {
       kids.push({ name: kid.name, total: kidOrders.reduce((s, o) => s + o.total, 0), orders: kidOrders })
     }
   }
-  // 補齊已封存或已刪除學生在選定日期的歷史訂單
+  // 補齊已封存或已刪除學生的歷史訂單
   const extraByKey = new Map()
-  for (const o of dateOrders.value) {
-    if (o.isStaff || o.parentId !== parent.id) continue
+  for (const o of ordersList) {
+    if (o.isStaff || o.parentId !== parentId) continue
     if (o.studentId && seenStudentIds.has(o.studentId)) continue
     const k = o.studentId || o.studentName || 'unknown'
     if (!extraByKey.has(k)) extraByKey.set(k, { name: o.studentName || '(已刪除學生)', total: 0, orders: [] })
@@ -654,12 +826,81 @@ function buildExpenseMsg(parent, displayName = parent.name) {
     entry.total += o.total
   }
   kids.push(...extraByKey.values())
+  return kids
+}
 
+// 彙整家長在今日之前尚未通知的明細（依日期升冪）
+function buildPreviousDays(parentId) {
+  if (!unnotifiedActive.value) return []
+  const txs = prevUnnotifiedByParent.value[parentId] || []
+  if (!txs.length) return []
+
+  const byDate = new Map()
+  for (const tx of txs) {
+    const d = txDateOf(tx)
+    if (!byDate.has(d)) byDate.set(d, [])
+    byDate.get(d).push(tx)
+  }
+
+  const days = []
+  for (const [date, dayTxs] of [...byDate.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const deductTxs = dayTxs.filter(t => t.type === 'deduct')
+    const topups = dayTxs.filter(t => t.type === 'topup').map(t => ({ amount: t.amount, note: t.note || '' }))
+    const refunds = dayTxs.filter(t => t.type === 'refund').map(t => ({ amount: t.amount, note: t.note || '' }))
+
+    let kids = []
+    let extraDeducts = []
+    if (deductTxs.length) {
+      const unnotifiedStudentIds = new Set(deductTxs.map(t => t.studentId).filter(Boolean))
+      const hasNoStudentDeduct = deductTxs.some(t => !t.studentId)
+      const matchingOrders = prevUnnotifiedOrders.value.filter(o => {
+        if (o.isStaff || o.date !== date) return false
+        const pid = o.parentId || (o.studentId ? studentById.value[o.studentId]?.parentId : null)
+        if (pid !== parentId) return false
+        if (o.studentId && unnotifiedStudentIds.has(o.studentId)) return true
+        return hasNoStudentDeduct && !o.studentId
+      })
+      kids = buildKidsFromOrders(parentId, matchingOrders)
+      extraDeducts = findUncoveredDeducts(deductTxs, matchingOrders)
+    }
+
+    days.push({ date, kids, extraDeducts, topups, refunds })
+  }
+  return days
+}
+
+// 取得本次帳務通知涵蓋到的未通知交易 ID（發送成功後寫入 notified_at）
+function getCoveredTransactionIds(parentId) {
+  const ids = []
+  for (const tx of allTransactions.value) {
+    if (tx.parentId !== parentId || tx.notifiedAt) continue
+    const txDate = txDateOf(tx)
+    if (txDate === expenseDate.value) {
+      ids.push(tx.id)
+    } else if (unnotifiedActive.value && txDate && txDate < expenseDate.value) {
+      ids.push(tx.id)
+    }
+  }
+  return ids
+}
+
+// 家長層級的餐費通知：合併名下孩子當日「餐點明細 + 金額」+ 無對應訂單之扣款 + 儲值 + 退費 +（視開關）先前未通知 + 餘額
+// displayName：訊息開頭的稱呼；次要家長帶入自己的名字，其餘帳單內容仍是同一家庭
+function buildExpenseMsg(parent, displayName = parent.name) {
+  const parentDateOrders = dateOrders.value.filter(o => {
+    if (o.isStaff) return false
+    const pid = o.parentId || (o.studentId ? studentById.value[o.studentId]?.parentId : null)
+    return pid === parent.id
+  })
+  const kids = buildKidsFromOrders(parent.id, parentDateOrders)
+  const extraDeducts = findUncoveredDeducts(dateDeductsByParent.value[parent.id] || [], parentDateOrders)
   const topups = dateTopupsByParent.value[parent.id] || []
+  const refunds = dateRefundsByParent.value[parent.id] || []
+  const previousDays = buildPreviousDays(parent.id)
   return buildExpenseMessage({
-    parentName: displayName, date: expenseDate.value, kids,
-    balance: balances.value[parent.id] ?? 0, topups,
-    isToday: expenseDate.value === today
+    parentName: displayName, date: expenseDate.value, kids, extraDeducts,
+    balance: balances.value[parent.id] ?? 0, topups, refunds, previousDays,
+    isToday: isViewingToday.value
   })
 }
 
@@ -702,6 +943,21 @@ watch([selectedIds, selectedSecIds], () => {
   expenseMsgs.value = updated
 }, { deep: true })
 
+// 切換「包含未通知記錄」或從一般訊息切回今日帳務模式時，立即重產已選對象的帳務預覽
+watch(unnotifiedActive, () => {
+  if (broadcastType.value === 'expense' && isViewingToday.value && selectedTargets.value.length) {
+    refreshExpenseMsgs()
+  }
+})
+
+// 開啟「隱藏未綁定 LINE」時，一併移除已勾選但未綁定 LINE 的對象
+watch(hideUnboundLine, hide => {
+  if (!hide) return
+  const boundIds = new Set(parents.value.filter(hasAnyLine).map(p => p.id))
+  selectedIds.value = selectedIds.value.filter(id => boundIds.has(id))
+  selectedSecIds.value = selectedSecIds.value.filter(id => boundIds.has(id))
+})
+
 async function sendGeneral() {
   if (!selectedTargets.value.length || !customMessage.value.trim()) return
   sending.value = true
@@ -732,13 +988,17 @@ async function sendExpense() {
       parentId: t.parentId,
       parentName: t.name,
       lineUserId: t.lineUserId,
-      message: expenseMsgs.value[t.key] || buildTargetMsg(t)
+      message: expenseMsgs.value[t.key] || buildTargetMsg(t),
+      transactionIds: getCoveredTransactionIds(t.parentId)
     }))
     const res = await broadcastService.send({ type: 'expense', records })
     notifyResult(res)
     selectedIds.value = []
     selectedSecIds.value = []
     expenseMsgs.value = {}
+    if (res.successCount > 0) {
+      await fetchDateData(expenseDate.value)
+    }
   } finally {
     sending.value = false
   }
@@ -1011,6 +1271,19 @@ async function sendExpense() {
   border-radius: 50%;
   padding: 1px;
 }
+.pill-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background-color: #fff3e0;
+  color: #c75b12;
+}
 
 /* ── 標籤與預覽 ── */
 .warn-pill {
@@ -1023,6 +1296,16 @@ async function sendExpense() {
   font-weight: 600;
   background-color: #ffebee;
   color: #c62828;
+}
+.unnotified-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background-color: #fff3e0;
+  color: #c75b12;
 }
 .secondary-label {
   font-size: 12px;
@@ -1136,6 +1419,11 @@ body.body--dark .mini-pill-btn--primary {
 body.body--dark .warn-pill {
   background-color: rgba(244, 67, 54, 0.2);
   color: #e57373;
+}
+body.body--dark .unnotified-pill,
+body.body--dark .pill-count-badge {
+  background-color: rgba(255, 152, 0, 0.2);
+  color: #ffb74d;
 }
 body.body--dark .secondary-label {
   color: #80cbc4;

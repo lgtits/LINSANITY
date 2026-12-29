@@ -1,5 +1,7 @@
 import { api } from '../lib/api'
 import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
+import { localDate } from '../lib/datetime'
+import { mealService } from './mealService'
 
 const toApp = r => ({
   id: r.id,
@@ -85,12 +87,36 @@ export const parentService = {
   },
 
   async update(id, data) {
+    const incomingBound = Boolean(
+      (data.lineUserId || '').trim() || (data.secondaryLineUserId || '').trim()
+    )
+    let wasUnbound = false
+    if (incomingBound) {
+      if (isDemoMode) {
+        const all = await api.get('parents')
+        const cur = all.find(p => p.id === id)
+        wasUnbound = Boolean(cur && !cur.lineUserId && !cur.secondaryLineUserId)
+      } else {
+        const { data: cur } = await supabase
+          .from('parents')
+          .select('line_user_id, secondary_line_user_id')
+          .eq('id', id)
+          .maybeSingle()
+        wasUnbound = Boolean(cur && !cur.line_user_id && !cur.secondary_line_user_id)
+      }
+    }
+
     if (isDemoMode) {
       await api.put('parents', id, data)
-      return
+    } else {
+      const { error } = await supabase.from('parents').update(toDb(data)).eq('id', id)
+      if (error) throw error
     }
-    const { error } = await supabase.from('parents').update(toDb(data)).eq('id', id)
-    if (error) throw error
+
+    // 從「未綁定 LINE」首次綁定時，將今日之前的舊未通知紀錄標為已通知，避免爆出過去累積帳單
+    if (wasUnbound && incomingBound) {
+      await mealService.markNotifiedBefore(id, localDate())
+    }
   },
 
   async archive(id) {
