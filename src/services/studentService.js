@@ -4,6 +4,8 @@ import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 // 家長姓名/電話為衍生欄位：supabase 用 join、demo 用 parents 拼接，單一真相在 parents
 const SELECT = '*, parents(name, phone)'
 
+const normalizeDays = days => [...new Set((days ?? []).map(Number))].sort((a, b) => a - b)
+
 const toApp = row => ({
   id: row.id,
   name: row.name,
@@ -12,7 +14,7 @@ const toApp = row => ({
   parentId: row.parent_id ?? row.parentId ?? '',
   parentName: row.parents?.name ?? '',
   phone: row.parents?.phone ?? '',
-  scheduleDays: row.schedule_days ?? row.scheduleDays ?? [],
+  scheduleDays: normalizeDays(row.schedule_days ?? row.scheduleDays),
   notes: row.notes || '',
   archived: row.archived ?? false,
   deleted: row.deleted ?? false
@@ -23,7 +25,7 @@ const toDb = data => ({
   grade: data.grade,
   school: data.school ?? '',
   parent_id: data.parentId,
-  schedule_days: data.scheduleDays,
+  schedule_days: normalizeDays(data.scheduleDays),
   notes: data.notes,
   archived: data.archived ?? false,
   deleted: data.deleted ?? false
@@ -155,7 +157,7 @@ function toCleanDemo(data) {
     grade: data.grade,
     school: data.school ?? '',
     parentId: data.parentId,
-    scheduleDays: data.scheduleDays,
+    scheduleDays: normalizeDays(data.scheduleDays),
     notes: data.notes ?? '',
     ...(data.archived !== undefined ? { archived: data.archived } : {}),
     ...(data.deleted !== undefined ? { deleted: data.deleted } : {})

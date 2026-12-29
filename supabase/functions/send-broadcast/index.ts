@@ -59,15 +59,25 @@ Deno.serve(async (req) => {
       return json({ error: '沒有收件人' }, 400)
     }
 
-    const results = []
-    for (const r of records) {
-      if (!r.lineUserId) {
-        results.push({ ...r, status: 'failed', error: '未填 LINE ID' })
-      } else if (!LINE_TOKEN) {
-        results.push({ ...r, status: 'simulated' }) // 尚未接 LINE token
-      } else {
-        const res = await pushToLine(r.lineUserId, r.message)
-        results.push(res.ok ? { ...r, status: 'success' } : { ...r, status: 'failed', error: res.error })
+    // 分批並行發送（每次最多 10 筆），避免人數多時串行發送造成 Edge Function 逾時
+    const BATCH_SIZE = 10
+    const results = new Array(records.length)
+    for (let i = 0; i < records.length; i += BATCH_SIZE) {
+      const slice = records.slice(i, i + BATCH_SIZE)
+      const batchResults = await Promise.all(
+        slice.map(async (r) => {
+          if (!r.lineUserId) {
+            return { ...r, status: 'failed', error: '未填 LINE ID' }
+          }
+          if (!LINE_TOKEN) {
+            return { ...r, status: 'simulated' } // 尚未接 LINE token
+          }
+          const res = await pushToLine(r.lineUserId, r.message)
+          return res.ok ? { ...r, status: 'success' } : { ...r, status: 'failed', error: res.error }
+        }),
+      )
+      for (let j = 0; j < batchResults.length; j++) {
+        results[i + j] = batchResults[j]
       }
     }
 

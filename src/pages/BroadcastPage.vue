@@ -330,9 +330,12 @@
               icon="refresh"
               label="重新產生"
               class="toolbar-btn-secondary"
-              :disable="!selectedTargets.length"
-              @click="refreshExpenseMsgs"
-            />
+              :loading="refreshing"
+              :disable="!selectedTargets.length || refreshing"
+              @click="reloadAndRefreshExpenseMsgs"
+            >
+              <q-tooltip>重新抓取最新餘額與訂單並更新訊息內容</q-tooltip>
+            </q-btn>
             <q-btn
               unelevated
               no-caps
@@ -438,8 +441,8 @@ const parentRows = computed(() =>
 const parentsWithDateActivity = computed(() => {
   const ids = new Set()
   for (const o of dateOrders.value) {
-    if (!o.studentId) continue
-    const pid = students.value.find(s => s.id === o.studentId)?.parentId
+    if (o.isStaff) continue
+    const pid = o.parentId || (o.studentId ? students.value.find(s => s.id === o.studentId)?.parentId : null)
     if (pid) ids.add(pid)
   }
   for (const tx of allTransactions.value) {
@@ -558,13 +561,28 @@ const dateTopupsByParent = computed(() => {
 // 家長層級的餐費通知：合併名下孩子當日「餐點明細 + 金額」+ 儲值 + 餘額
 // displayName：訊息開頭的稱呼；次要家長帶入自己的名字，其餘帳單內容仍是同一家庭
 function buildExpenseMsg(parent, displayName = parent.name) {
-  const kids = (childrenByParent.value[parent.id] || [])
-    .map(kid => {
-      const kidOrders = ordersOf(kid.id)
-      if (!kidOrders.length) return null
-      return { name: kid.name, total: kidOrders.reduce((s, o) => s + o.total, 0), orders: kidOrders }
-    })
-    .filter(Boolean)
+  const seenStudentIds = new Set()
+  const kids = []
+  for (const kid of childrenByParent.value[parent.id] || []) {
+    seenStudentIds.add(kid.id)
+    const kidOrders = ordersOf(kid.id)
+    if (kidOrders.length) {
+      kids.push({ name: kid.name, total: kidOrders.reduce((s, o) => s + o.total, 0), orders: kidOrders })
+    }
+  }
+  // 補齊已封存或已刪除學生在選定日期的歷史訂單
+  const extraByKey = new Map()
+  for (const o of dateOrders.value) {
+    if (o.isStaff || o.parentId !== parent.id) continue
+    if (o.studentId && seenStudentIds.has(o.studentId)) continue
+    const k = o.studentId || o.studentName || 'unknown'
+    if (!extraByKey.has(k)) extraByKey.set(k, { name: o.studentName || '(已刪除學生)', total: 0, orders: [] })
+    const entry = extraByKey.get(k)
+    entry.orders.push(o)
+    entry.total += o.total
+  }
+  kids.push(...extraByKey.values())
+
   const topups = dateTopupsByParent.value[parent.id] || []
   return buildExpenseMessage({
     parentName: displayName, date: expenseDate.value, kids,
@@ -579,12 +597,28 @@ function buildTargetMsg(t) {
   return buildExpenseMsg(t.parent, displayName)
 }
 
+const refreshing = ref(false)
+
 function refreshExpenseMsgs() {
   const msgs = {}
   for (const t of selectedTargets.value) {
     msgs[t.key] = buildTargetMsg(t)
   }
   expenseMsgs.value = msgs
+}
+
+async function reloadAndRefreshExpenseMsgs() {
+  if (refreshing.value) return
+  refreshing.value = true
+  try {
+    await fetchDateData(expenseDate.value)
+    refreshExpenseMsgs()
+    $q.notify({ message: '已同步最新餘額並更新通知內容', color: 'info', icon: 'refresh' })
+  } catch (err) {
+    $q.notify({ message: `更新失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
+  } finally {
+    refreshing.value = false
+  }
 }
 
 // 勾選變動時保留既有編輯，只補新增對象的預設訊息

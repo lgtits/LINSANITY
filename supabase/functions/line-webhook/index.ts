@@ -75,12 +75,16 @@ Deno.serve(async (req) => {
       if (!userId) continue
       if (ev.type !== 'follow' && ev.type !== 'message') continue
 
-      const profile = await getProfile(userId)
+      const [profile, { data: existing }] = await Promise.all([
+        getProfile(userId),
+        sb.from('line_contacts').select('display_name, picture_url, last_message').eq('user_id', userId).maybeSingle(),
+      ])
+      const textMsg = ev.type === 'message' && ev.message?.type === 'text' ? ev.message.text : null
       await sb.from('line_contacts').upsert({
         user_id: userId,
-        display_name: profile?.displayName ?? '',
-        picture_url: profile?.pictureUrl ?? '',
-        last_message: ev.type === 'message' && ev.message?.type === 'text' ? ev.message.text : null,
+        display_name: profile?.displayName || existing?.display_name || '',
+        picture_url: profile?.pictureUrl || existing?.picture_url || '',
+        last_message: textMsg !== null ? textMsg : (existing?.last_message ?? null),
         updated_at: new Date().toISOString(),
       }, { onConflict: 'user_id' })
 

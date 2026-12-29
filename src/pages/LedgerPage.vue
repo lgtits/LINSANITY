@@ -289,6 +289,7 @@ import * as XLSX from 'xlsx'
 import { mealService } from '../services/mealService'
 import { studentService } from '../services/studentService'
 import { parentService } from '../services/parentService'
+import { localDate } from '../lib/datetime'
 
 const $q = useQuasar()
 const loading = ref(true)
@@ -415,7 +416,7 @@ function exportExcel() {
   ws['!cols'] = [16, 6, 8, 8, 10, 30].map(w => ({ wch: w }))
   const wb = XLSX.utils.book_new()
   XLSX.utils.book_append_sheet(wb, ws, '帳務明細')
-  XLSX.writeFile(wb, `帳務明細_${new Date().toISOString().slice(0, 10)}.xlsx`)
+  XLSX.writeFile(wb, `帳務明細_${localDate()}.xlsx`)
 }
 </script>
 

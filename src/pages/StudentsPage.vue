@@ -604,7 +604,7 @@
           </q-card-section>
 
           <q-card-actions align="right" class="modern-dialog-footer">
-            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" :disable="topupSaving" v-close-popup />
             <q-btn
               type="submit"
               unelevated
@@ -612,6 +612,8 @@
               color="primary"
               icon="savings"
               label="確認儲值"
+              :loading="topupSaving"
+              :disable="topupSaving"
               class="toolbar-btn-primary"
             />
           </q-card-actions>
@@ -739,8 +741,10 @@ const siblingCount = computed(() =>
 )
 
 async function refreshBalances() {
-  balances.value = await mealService.getAllBalances()
-  allTransactions.value = await mealService.getAllTransactions()
+  ;[balances.value, allTransactions.value] = await Promise.all([
+    mealService.getAllBalances(),
+    mealService.getAllTransactions(),
+  ])
 }
 
 // ── 新增/編輯 ──
@@ -810,7 +814,7 @@ async function saveStudent() {
     grade: form.value.grade,
     school: form.value.school ?? '',
     parentId: form.value.parentId,
-    scheduleDays: form.value.scheduleDays,
+    scheduleDays: [...form.value.scheduleDays].sort((a, b) => a - b),
     notes: form.value.notes ?? '',
   }
 
@@ -911,6 +915,7 @@ const showTopupDialog = ref(false)
 const topupTarget = ref(null)
 const topupAmount = ref(200)
 const topupNote = ref('')
+const topupSaving = ref(false)
 
 function openTopup(student) {
   topupTarget.value = student
@@ -920,18 +925,26 @@ function openTopup(student) {
 }
 
 async function doTopup() {
-  await mealService.topup(
-    topupTarget.value.parentId,
-    topupAmount.value,
-    topupNote.value || `儲值 $${topupAmount.value}`,
-  )
-  await refreshBalances()
-  showTopupDialog.value = false
-  $q.notify({
-    message: `儲值成功！${topupTarget.value.name} 餘額 $${balances.value[topupTarget.value.parentId]}`,
-    color: 'positive',
-    icon: 'savings',
-  })
+  if (topupSaving.value) return
+  topupSaving.value = true
+  try {
+    await mealService.topup(
+      topupTarget.value.parentId,
+      topupAmount.value,
+      topupNote.value || `儲值 $${topupAmount.value}`,
+    )
+    await refreshBalances()
+    showTopupDialog.value = false
+    $q.notify({
+      message: `儲值成功！${topupTarget.value.name} 餘額 $${balances.value[topupTarget.value.parentId]}`,
+      color: 'positive',
+      icon: 'savings',
+    })
+  } catch (err) {
+    $q.notify({ message: `儲值失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
+  } finally {
+    topupSaving.value = false
+  }
 }
 
 // ── 匯出 ──

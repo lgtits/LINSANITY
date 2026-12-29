@@ -634,7 +634,10 @@ function confirmDeleteOrder(order) {
   }).onOk(async () => {
     await orderService.deleteOrder(order.id)
     if (!order.isStaff) {
-      await mealService.topup(parentIdOf(order.studentId), order.total, `退款：${order.restaurantName} ${order.date}`)
+      const pid = order.parentId || parentIdOf(order.studentId)
+      if (pid) {
+        await mealService.topup(pid, order.total, `退款：${order.restaurantName} ${order.date}`)
+      }
     }
     await refreshOrders()
     $q.notify({
@@ -660,7 +663,10 @@ function confirmDeleteItem(order, item) {
   }).onOk(async () => {
     await orderService.deleteOrderItem(order.id, item.itemId)
     if (!order.isStaff) {
-      await mealService.topup(parentIdOf(order.studentId), refund, `退款：${order.restaurantName} - ${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}`)
+      const pid = order.parentId || parentIdOf(order.studentId)
+      if (pid) {
+        await mealService.topup(pid, refund, `退款：${order.restaurantName} - ${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}`)
+      }
     }
     await refreshOrders()
     $q.notify({

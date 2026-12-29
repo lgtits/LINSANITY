@@ -387,7 +387,7 @@
           </q-card-section>
 
           <q-card-actions align="right" class="modern-dialog-footer">
-            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" v-close-popup />
+            <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" :disable="topupSaving" v-close-popup />
             <q-btn
               type="submit"
               unelevated
@@ -395,6 +395,8 @@
               color="primary"
               icon="savings"
               label="確認儲值"
+              :loading="topupSaving"
+              :disable="topupSaving"
               class="toolbar-btn-primary"
             />
           </q-card-actions>
@@ -739,6 +741,7 @@ const showTopup = ref(false)
 const topupTarget = ref(null)
 const topupAmount = ref(200)
 const topupNote = ref('')
+const topupSaving = ref(false)
 
 function openTopup(p) {
   topupTarget.value = p
@@ -748,16 +751,24 @@ function openTopup(p) {
 }
 
 async function doTopup() {
-  await mealService.topup(topupTarget.value.id, topupAmount.value, topupNote.value || `儲值 $${topupAmount.value}`)
-  ;[balances.value, allTransactions.value] = await Promise.all([
-    mealService.getAllBalances(),
-    mealService.getAllTransactions(),
-  ])
-  showTopup.value = false
-  $q.notify({
-    message: `儲值成功！${topupTarget.value.name} 餘額 $${balances.value[topupTarget.value.id]}`,
-    color: 'positive', icon: 'savings',
-  })
+  if (topupSaving.value) return
+  topupSaving.value = true
+  try {
+    await mealService.topup(topupTarget.value.id, topupAmount.value, topupNote.value || `儲值 $${topupAmount.value}`)
+    ;[balances.value, allTransactions.value] = await Promise.all([
+      mealService.getAllBalances(),
+      mealService.getAllTransactions(),
+    ])
+    showTopup.value = false
+    $q.notify({
+      message: `儲值成功！${topupTarget.value.name} 餘額 $${balances.value[topupTarget.value.id]}`,
+      color: 'positive', icon: 'savings',
+    })
+  } catch (err) {
+    $q.notify({ message: `儲值失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
+  } finally {
+    topupSaving.value = false
+  }
 }
 
 // ── 退費 ──

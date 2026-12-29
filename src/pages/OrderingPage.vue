@@ -334,7 +334,8 @@
           icon="check_circle"
           label="確認點餐"
           class="toolbar-btn-primary confirm-order-btn"
-          :disable="grandTotal === 0"
+          :loading="confirming"
+          :disable="grandTotal === 0 || confirming"
           @click="confirmOrder"
         >
           <q-tooltip v-if="grandTotal === 0">請先選擇餐點</q-tooltip>
@@ -942,55 +943,68 @@ async function saveNewMenuItem() {
   $q.notify({ message: `「${created.name}」已新增，可立即選用`, color: 'positive', icon: 'check' })
 }
 
+const confirming = ref(false)
+
 async function confirmOrder() {
   const toOrder = orderedStudents.value
-  if (!toOrder.length) return
+  if (confirming.value || !toOrder.length) return
 
-  const restaurant = restaurants.value.find(r => r.id === selectedRestaurantId.value)
-  const batchId = batchUid()
-  const datetime = currentDatetime()
+  confirming.value = true
+  try {
+    const restaurant = restaurants.value.find(r => r.id === selectedRestaurantId.value)
+    const batchId = batchUid()
+    const datetime = currentDatetime()
 
-  for (const o of toOrder) {
-    const total = getSubtotal(o)
-    await orderService.saveOrder({
-      batchId,
-      date: orderDate.value,
-      datetime,
-      restaurantId: selectedRestaurantId.value,
-      restaurantName: restaurant.name,
-      studentId: o.isStaff ? null : o.studentId,
-      studentName: o.isStaff ? null : o.name,
-      grade: o.isStaff ? null : o.grade,
-      parentId: o.isStaff ? null : o.parentId,
-      staffId: o.isStaff ? o.staffId : null,
-      staffName: o.isStaff ? o.name : null,
-      items: o.items
-    })
-    if (!o.isStaff) {
-      const itemsText = o.items
-        .map(i => (i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName))
-        .join('、')
-      await mealService.deduct(
-        o.parentId,
-        o.studentId,
-        total,
-        `${restaurant.name} - ${itemsText}`,
-        orderDate.value
-      )
+    for (const o of toOrder) {
+      const total = getSubtotal(o)
+      await orderService.saveOrder({
+        batchId,
+        date: orderDate.value,
+        datetime,
+        restaurantId: selectedRestaurantId.value,
+        restaurantName: restaurant.name,
+        studentId: o.isStaff ? null : o.studentId,
+        studentName: o.isStaff ? null : o.name,
+        grade: o.isStaff ? null : o.grade,
+        parentId: o.isStaff ? null : o.parentId,
+        staffId: o.isStaff ? o.staffId : null,
+        staffName: o.isStaff ? o.name : null,
+        items: o.items
+      })
+      if (!o.isStaff) {
+        const itemsText = o.items
+          .map(i => (i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName))
+          .join('、')
+        await mealService.deduct(
+          o.parentId,
+          o.studentId,
+          total,
+          `${restaurant.name} - ${itemsText}`,
+          orderDate.value
+        )
+      }
     }
+
+    $q.notify({
+      message: `點餐完成！${toOrder.length} 位・$${grandTotal.value}`,
+      color: 'positive',
+      icon: 'check_circle',
+      timeout: 3000
+    })
+
+    studentOrders.value.forEach(o => {
+      o.items = []
+    })
+    await loadConfirmedOrders()
+  } catch (err) {
+    $q.notify({
+      message: `點餐送出失敗：${err?.message || err}`,
+      color: 'negative',
+      icon: 'error'
+    })
+  } finally {
+    confirming.value = false
   }
-
-  $q.notify({
-    message: `點餐完成！${toOrder.length} 位・$${grandTotal.value}`,
-    color: 'positive',
-    icon: 'check_circle',
-    timeout: 3000
-  })
-
-  studentOrders.value.forEach(o => {
-    o.items = []
-  })
-  await loadConfirmedOrders()
 }
 </script>
 
