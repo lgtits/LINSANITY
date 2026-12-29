@@ -25,6 +25,27 @@
         <q-btn
           unelevated
           no-caps
+          icon="upgrade"
+          label="全體升年級"
+          class="toolbar-btn-secondary"
+          :disable="!students.length"
+          @click="openPromoteDialog"
+        >
+          <q-tooltip>所有在籍學生升一級，9年級移至封存</q-tooltip>
+        </q-btn>
+        <q-btn
+          unelevated
+          no-caps
+          icon="history"
+          label="升年級紀錄"
+          class="toolbar-btn-secondary"
+          @click="openPromoteLogsDialog"
+        >
+          <q-tooltip>查看歷史升年級紀錄</q-tooltip>
+        </q-btn>
+        <q-btn
+          unelevated
+          no-caps
           icon="file_download"
           label="匯出"
           class="toolbar-btn-secondary"
@@ -620,6 +641,187 @@
         </q-form>
       </q-card>
     </q-dialog>
+
+    <!-- ══════════ 全體升年級確認 Dialog ══════════ -->
+    <q-dialog v-model="showPromoteDialog" persistent :maximized="$q.screen.lt.sm">
+      <q-card class="modern-dialog-card modern-dialog-card--wide">
+        <q-card-section class="modern-dialog-header">
+          <div class="row items-center no-wrap q-gutter-sm">
+            <span class="text-subtitle1 text-weight-bold">全體升年級</span>
+            <span class="dialog-chip">在籍 {{ students.length }} 位</span>
+          </div>
+          <q-space />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" :disable="promoting" v-close-popup />
+        </q-card-section>
+
+        <q-card-section class="modern-dialog-body">
+          <!-- 異動摘要 -->
+          <div class="modern-dialog-section">
+            <div class="section-mini-label q-mb-sm">異動摘要</div>
+            <div class="promote-summary-grid q-mb-sm">
+              <div class="promote-stat-box">
+                <div class="text-caption text-grey-7">升一級（1～8年級）</div>
+                <div class="text-h6 text-weight-bold text-primary">{{ promotePreview.promotedTotal }} 位</div>
+              </div>
+              <div class="promote-stat-box promote-stat-box--archive">
+                <div class="text-caption text-grey-7">移至封存（9年級）</div>
+                <div class="text-h6 text-weight-bold">{{ promotePreview.archiving.length }} 位</div>
+              </div>
+            </div>
+
+            <div v-if="promotePreview.gradeRows.length" class="promote-grade-list">
+              <div v-for="row in promotePreview.gradeRows" :key="row.from" class="promote-grade-row">
+                <span class="text-body2">
+                  <span class="grade-tag">{{ row.from }}年級</span>
+                  <q-icon name="arrow_forward" size="14px" class="q-mx-xs text-grey-6" />
+                  <span class="grade-tag">{{ row.to }}年級</span>
+                  <span v-if="row.from === 6" class="text-caption text-grey-6 q-ml-xs">（清空就讀學校）</span>
+                </span>
+                <span class="text-body2 text-weight-bold">{{ row.count }} 位</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- 即將封存的 9 年級學生 -->
+          <div v-if="promotePreview.archiving.length" class="modern-dialog-section">
+            <div class="section-mini-label q-mb-xs">
+              即將移至封存的 9 年級學生（{{ promotePreview.archiving.length }} 位）
+            </div>
+            <div class="row q-gutter-xs q-mb-xs">
+              <span v-for="s in promotePreview.archiving" :key="s.id" class="archive-name-chip">
+                {{ s.name }}
+              </span>
+            </div>
+            <div class="text-caption text-grey-6">
+              封存後將移至「封存記錄」，不影響家長帳號、歷史點餐與歷史簽到資料。
+            </div>
+
+            <div v-if="promotePreview.balanceWarnings.length" class="promote-warning-box q-mt-sm">
+              <div class="row items-center no-wrap q-gutter-xs text-weight-bold q-mb-xs">
+                <q-icon name="info" size="16px" />
+                <span>餐費餘額提醒（家長無其他低年級在籍弟妹）</span>
+              </div>
+              <div
+                v-for="w in promotePreview.balanceWarnings"
+                :key="w.parentId"
+                class="text-caption"
+              >
+                ・{{ w.parentName }}（{{ w.studentNames.join('、') }}）：目前餘額 ${{ w.balance }}
+              </div>
+            </div>
+          </div>
+
+          <!-- 備註與二次確認 -->
+          <div class="modern-dialog-section q-gutter-y-sm">
+            <div class="section-mini-label">紀錄備註與確認</div>
+            <q-input
+              v-model="promoteNote"
+              label="備註（選填，如：115學年度升年級）"
+              outlined
+              dense
+              :disable="promoting"
+            />
+            <q-checkbox
+              v-model="promoteConfirmed"
+              dense
+              color="primary"
+              :disable="promoting"
+              label="我已確認以上人數與封存名單，確定執行全體升年級"
+            />
+          </div>
+        </q-card-section>
+
+        <q-card-actions align="right" class="modern-dialog-footer">
+          <q-btn unelevated no-caps label="取消" class="toolbar-btn-secondary" :disable="promoting" v-close-popup />
+          <q-btn
+            unelevated
+            no-caps
+            color="primary"
+            icon="upgrade"
+            label="確認全體升年級"
+            class="toolbar-btn-primary"
+            :loading="promoting"
+            :disable="promoting || !promoteConfirmed || !students.length"
+            @click="doPromoteAll"
+          />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
+
+    <!-- ══════════ 升年級紀錄 Dialog ══════════ -->
+    <q-dialog v-model="showPromoteLogsDialog" :maximized="$q.screen.lt.sm">
+      <q-card class="modern-dialog-card modern-dialog-card--wide detail-dialog-card">
+        <q-card-section class="modern-dialog-header">
+          <div class="row items-center no-wrap q-gutter-sm">
+            <span class="text-subtitle1 text-weight-bold">升年級紀錄</span>
+            <span v-if="!promoteLogsLoading" class="dialog-chip">共 {{ promoteLogs.length }} 筆</span>
+          </div>
+          <q-space />
+          <q-btn icon="close" flat round dense size="sm" class="text-grey-6" v-close-popup />
+        </q-card-section>
+
+        <q-card-section class="detail-dialog-scroll">
+          <div v-if="promoteLogsLoading" class="modern-dialog-section text-center text-grey q-pa-lg">
+            <q-spinner color="primary" size="28px" class="q-mb-xs" /><br />
+            載入紀錄中...
+          </div>
+
+          <div v-else-if="!promoteLogs.length" class="modern-dialog-section text-center text-grey q-pa-lg">
+            <q-icon name="history" size="42px" class="q-mb-xs" /><br />
+            尚無升年級紀錄
+          </div>
+
+          <div v-else class="column q-gutter-sm">
+            <div v-for="log in promoteLogs" :key="log.id" class="modern-dialog-section">
+              <div class="row items-center justify-between q-gutter-xs q-mb-xs">
+                <span class="text-subtitle2 text-weight-bold">{{ log.createdAt }}</span>
+                <div class="row items-center q-gutter-xs">
+                  <span class="dialog-chip">升年級 {{ log.promotedCount }} 位</span>
+                  <span class="dialog-chip">封存 {{ log.archivedCount }} 位</span>
+                </div>
+              </div>
+              <div v-if="log.note" class="text-body2 text-grey-7 q-mb-xs">
+                備註：{{ log.note }}
+              </div>
+
+              <q-expansion-item
+                v-if="log.details?.length"
+                dense
+                switch-toggle-side
+                :label="`查看明細（${log.details.length} 位）`"
+                header-class="promote-log-exp-header"
+              >
+                <div class="promote-log-details q-pt-xs">
+                  <div
+                    v-for="(item, idx) in log.details"
+                    :key="`${log.id}-${item.studentId || idx}`"
+                    class="promote-log-detail-row"
+                    :class="{ 'is-last': idx === log.details.length - 1 }"
+                  >
+                    <span class="text-body2 text-weight-medium">{{ item.name }}</span>
+                    <span class="text-caption text-grey-7">
+                      <template v-if="item.action === 'archived'">
+                        {{ item.fromGrade }}年級 → <span class="text-weight-bold">移至封存</span>
+                      </template>
+                      <template v-else>
+                        {{ item.fromGrade }}年級 → {{ item.toGrade }}年級
+                        <span v-if="item.clearedSchool" class="text-grey-6">
+                          （已清空：{{ item.clearedSchool }}）
+                        </span>
+                      </template>
+                    </span>
+                  </div>
+                </div>
+              </q-expansion-item>
+            </div>
+          </div>
+        </q-card-section>
+
+        <q-card-actions align="right" class="modern-dialog-footer">
+          <q-btn unelevated no-caps label="關閉" class="toolbar-btn-secondary" v-close-popup />
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
   </q-page>
 </template>
 
@@ -944,6 +1146,110 @@ async function doTopup() {
     $q.notify({ message: `儲值失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
   } finally {
     topupSaving.value = false
+  }
+}
+
+// ── 全體升年級 ──
+const showPromoteDialog = ref(false)
+const promoteNote = ref('')
+const promoteConfirmed = ref(false)
+const promoting = ref(false)
+
+const promotePreview = computed(() => {
+  const gradeCounts = {}
+  const archiving = []
+  for (const s of students.value) {
+    if (s.grade >= 9) {
+      archiving.push(s)
+    } else {
+      gradeCounts[s.grade] = (gradeCounts[s.grade] || 0) + 1
+    }
+  }
+  archiving.sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'))
+  const gradeRows = Object.keys(gradeCounts)
+    .map(Number)
+    .sort((a, b) => a - b)
+    .map((g) => ({ from: g, to: g + 1, count: gradeCounts[g] }))
+  const promotedTotal = gradeRows.reduce((sum, r) => sum + r.count, 0)
+
+  // 檢查即將封存的 9 年級家長是否帳上有餘額／欠款且沒有更低年級在籍弟妹
+  const warningMap = new Map()
+  for (const s of archiving) {
+    if (!s.parentId) continue
+    const bal = balances.value[s.parentId] ?? 0
+    if (bal === 0) continue
+    const hasYounger = students.value.some((o) => o.parentId === s.parentId && o.grade < 9)
+    if (hasYounger) continue
+    if (!warningMap.has(s.parentId)) {
+      warningMap.set(s.parentId, {
+        parentId: s.parentId,
+        parentName: s.parentName || '(未指定家長)',
+        balance: bal,
+        studentNames: [],
+      })
+    }
+    warningMap.get(s.parentId).studentNames.push(s.name)
+  }
+
+  return {
+    gradeRows,
+    promotedTotal,
+    archiving,
+    balanceWarnings: [...warningMap.values()],
+  }
+})
+
+function openPromoteDialog() {
+  promoteNote.value = ''
+  promoteConfirmed.value = false
+  showPromoteDialog.value = true
+}
+
+async function doPromoteAll() {
+  if (promoting.value || !promoteConfirmed.value) return
+  promoting.value = true
+  try {
+    const res = await studentService.promoteAll(promoteNote.value)
+    students.value = await studentService.getAll()
+    otherStudentNamesLoaded = false
+    showPromoteDialog.value = false
+    $q.notify({
+      message: `升年級完成！已升年級 ${res.promotedCount} 位、封存 9 年級 ${res.archivedCount} 位`,
+      color: 'positive',
+      icon: 'upgrade',
+      timeout: 3500,
+    })
+  } catch (err) {
+    $q.notify({
+      message: `升年級失敗：${err?.message || err}`,
+      color: 'negative',
+      icon: 'error',
+      timeout: 4000,
+    })
+  } finally {
+    promoting.value = false
+  }
+}
+
+// ── 升年級紀錄 ──
+const showPromoteLogsDialog = ref(false)
+const promoteLogs = ref([])
+const promoteLogsLoading = ref(false)
+
+async function openPromoteLogsDialog() {
+  showPromoteLogsDialog.value = true
+  promoteLogsLoading.value = true
+  try {
+    promoteLogs.value = await studentService.getPromotionLogs()
+  } catch (err) {
+    promoteLogs.value = []
+    $q.notify({
+      message: `載入升年級紀錄失敗：${err?.message || err}`,
+      color: 'negative',
+      icon: 'error',
+    })
+  } finally {
+    promoteLogsLoading.value = false
   }
 }
 
@@ -1445,6 +1751,69 @@ function today() {
   color: var(--q-primary);
   background-color: color-mix(in srgb, var(--q-primary) 10%, white);
 }
+.promote-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.promote-stat-box {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background-color: #f4f6f8;
+  border: 1px solid #e6e8ec;
+}
+.promote-stat-box--archive {
+  background-color: #faf6f0;
+  border-color: #eedcc4;
+}
+.promote-grade-list {
+  border-top: 1px dashed #e6e8ec;
+  padding-top: 6px;
+}
+.promote-grade-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 0;
+}
+.archive-name-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background-color: #f0f2f5;
+  color: #3c424d;
+}
+.promote-warning-box {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: #fff8e1;
+  border: 1px solid #ffe082;
+  color: #7c4d03;
+}
+.promote-log-exp-header {
+  padding: 4px 0;
+  min-height: 30px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--q-primary);
+}
+.promote-log-details {
+  border-top: 1px dashed #e6e8ec;
+}
+.promote-log-detail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  border-bottom: 1px solid #f0f2f5;
+}
+.promote-log-detail-row.is-last {
+  border-bottom: none;
+}
 </style>
 
 <style>
@@ -1603,5 +1972,27 @@ body.body--dark .tx-entry {
 }
 body.body--dark .tx-kid-tag {
   background-color: color-mix(in srgb, var(--q-primary) 18%, #242526);
+}
+body.body--dark .promote-stat-box {
+  background-color: #2b2c2e;
+  border-color: #3a3b3c;
+}
+body.body--dark .promote-stat-box--archive {
+  background-color: rgba(255, 152, 0, 0.12);
+  border-color: rgba(255, 152, 0, 0.3);
+}
+body.body--dark .promote-grade-list,
+body.body--dark .promote-log-details,
+body.body--dark .promote-log-detail-row {
+  border-color: #3a3b3c;
+}
+body.body--dark .archive-name-chip {
+  background-color: #303132;
+  color: #e4e6eb;
+}
+body.body--dark .promote-warning-box {
+  background-color: rgba(255, 193, 7, 0.12);
+  border-color: rgba(255, 193, 7, 0.32);
+  color: #ffd54f;
 }
 </style>

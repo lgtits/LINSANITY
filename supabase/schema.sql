@@ -25,6 +25,7 @@ drop table if exists menu_items           cascade;
 drop table if exists restaurants          cascade;
 drop table if exists broadcast_logs       cascade;
 drop table if exists broadcast_templates  cascade;
+drop table if exists promotion_logs       cascade;
 drop table if exists staff                cascade;
 drop table if exists students             cascade;
 drop table if exists parents              cascade;
@@ -53,6 +54,7 @@ create table students (
   id            text primary key default gen_random_uuid()::text,
   name          text not null,
   grade         int  not null,
+  school        text default '',
   parent_id     text references parents(id) on delete set null,
   schedule_days int[] not null default '{}',     -- 上課星期，對應 JS getDay()：0=日 1=一 … 6=六
   notes         text default '',
@@ -274,6 +276,18 @@ create table line_contacts (
 create index line_contacts_linked_idx     on line_contacts (linked_parent_id);
 create index line_contacts_restaurant_idx on line_contacts (linked_restaurant_id);
 
+-- ─────────────────────── 升年級紀錄 ───────────────────────
+create table promotion_logs (
+  id              text primary key default gen_random_uuid()::text,
+  note            text not null default '',
+  promoted_count  int not null default 0,
+  archived_count  int not null default 0,
+  -- [{ studentId, name, fromGrade, toGrade, action: 'promoted'|'archived', clearedSchool }]
+  details         jsonb not null default '[]',
+  created_at      timestamptz not null default now()
+);
+create index promotion_logs_created_idx on promotion_logs (created_at desc);
+
 -- ════════════════════════════════════════════════════════════════
 --  save_order RPC：一次寫入 orders + order_items 並算 total
 --  前端 orderService.saveOrder 改呼叫：
@@ -331,6 +345,83 @@ end;
 $$;
 
 -- ════════════════════════════════════════════════════════════════
+--  promote_all_students RPC：全體在籍學生升一級、9 年級封存、6 升 7 清空學校並記錄
+-- ════════════════════════════════════════════════════════════════
+create or replace function promote_all_students(p_note text default '')
+returns jsonb
+language plpgsql
+as $$
+declare
+  v_log_id         text := gen_random_uuid()::text;
+  v_note           text := coalesce(trim(p_note), '');
+  v_details        jsonb;
+  v_promoted_count int := 0;
+  v_archived_count int := 0;
+  v_created_at     timestamptz;
+begin
+  perform 1
+  from students
+  where archived = false and deleted = false
+  for update;
+
+  select
+    coalesce(
+      jsonb_agg(
+        jsonb_build_object(
+          'studentId', s.id,
+          'name', s.name,
+          'fromGrade', s.grade,
+          'toGrade', case when s.grade >= 9 then s.grade else s.grade + 1 end,
+          'action', case when s.grade >= 9 then 'archived' else 'promoted' end,
+          'clearedSchool', case when s.grade = 6 and coalesce(s.school, '') <> '' then s.school else '' end
+        )
+        order by s.grade asc, s.name asc, s.id asc
+      ),
+      '[]'::jsonb
+    ),
+    count(*) filter (where s.grade < 9),
+    count(*) filter (where s.grade >= 9)
+  into v_details, v_promoted_count, v_archived_count
+  from students s
+  where s.archived = false and s.deleted = false;
+
+  if v_promoted_count = 0 and v_archived_count = 0 then
+    return jsonb_build_object(
+      'id', null,
+      'note', v_note,
+      'promotedCount', 0,
+      'archivedCount', 0,
+      'details', '[]'::jsonb,
+      'createdAt', now()
+    );
+  end if;
+
+  update students
+  set archived = true
+  where archived = false and deleted = false and grade >= 9;
+
+  update students
+  set
+    grade = grade + 1,
+    school = case when grade = 6 then '' else school end
+  where archived = false and deleted = false and grade < 9;
+
+  insert into promotion_logs (id, note, promoted_count, archived_count, details)
+  values (v_log_id, v_note, v_promoted_count, v_archived_count, v_details)
+  returning created_at into v_created_at;
+
+  return jsonb_build_object(
+    'id', v_log_id,
+    'note', v_note,
+    'promotedCount', v_promoted_count,
+    'archivedCount', v_archived_count,
+    'details', v_details,
+    'createdAt', v_created_at
+  );
+end;
+$$;
+
+-- ════════════════════════════════════════════════════════════════
 --  Row Level Security
 --  ⚠️ 目前前端用 anon key 且尚無登入機制，以下開放全表讀寫以利 demo。
 --     正式上線務必改成依 auth.uid() / 角色限制（見 README）。
@@ -342,7 +433,7 @@ begin
     'parents','students','staff','restaurants','menu_items','orders','order_items',
     'meal_transactions','tuition_rates','tuition_enrollments','tuition_attendance',
     'attendance_logs','checkin_months','checkin_records',
-    'broadcast_templates','broadcast_logs','line_contacts'
+    'broadcast_templates','broadcast_logs','line_contacts','promotion_logs'
   ]
   loop
     execute format('alter table %I enable row level security;', t);

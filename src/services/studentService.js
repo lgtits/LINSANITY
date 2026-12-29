@@ -1,5 +1,6 @@
 import { api } from '../lib/api'
 import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
+import { fmtDT } from '../lib/datetime'
 
 // 家長姓名/電話為衍生欄位：supabase 用 join、demo 用 parents 拼接，單一真相在 parents
 const SELECT = '*, parents(name, phone)'
@@ -147,8 +148,94 @@ export const studentService = {
     if (isDemoMode) return api.remove('students', id)
     const { error } = await supabase.from('students').delete().eq('id', id)
     if (error) throw error
+  },
+
+  // 全體在籍學生升一級：9 年級移至封存、1～8 年級 +1、6 升 7 自動清空就讀學校，並記錄 Log
+  async promoteAll(note = '') {
+    const cleanNote = (note || '').trim()
+    if (isDemoMode) {
+      const details = []
+      let promotedCount = 0
+      let archivedCount = 0
+      await api.mutate('students', list => {
+        const active = list
+          .filter(s => !s.archived && !s.deleted)
+          .sort((a, b) =>
+            a.grade !== b.grade
+              ? a.grade - b.grade
+              : a.name.localeCompare(b.name, 'zh-TW')
+          )
+        for (const s of active) {
+          if (s.grade >= 9) {
+            details.push({
+              studentId: s.id,
+              name: s.name,
+              fromGrade: s.grade,
+              toGrade: s.grade,
+              action: 'archived',
+              clearedSchool: ''
+            })
+            s.archived = true
+            archivedCount++
+          } else {
+            const clearedSchool = s.grade === 6 && s.school ? s.school : ''
+            details.push({
+              studentId: s.id,
+              name: s.name,
+              fromGrade: s.grade,
+              toGrade: s.grade + 1,
+              action: 'promoted',
+              clearedSchool
+            })
+            if (s.grade === 6) s.school = ''
+            s.grade += 1
+            promotedCount++
+          }
+        }
+      })
+      if (!promotedCount && !archivedCount) {
+        return logToApp({ id: null, note: cleanNote, promotedCount: 0, archivedCount: 0, details: [], createdAt: new Date().toISOString() })
+      }
+      const created = await api.post('promotionLogs', {
+        note: cleanNote,
+        promotedCount,
+        archivedCount,
+        details,
+        createdAt: new Date().toISOString()
+      })
+      return logToApp(created)
+    }
+
+    const { data, error } = await supabase.rpc('promote_all_students', { p_note: cleanNote })
+    if (error) throw error
+    return logToApp(data)
+  },
+
+  async getPromotionLogs() {
+    if (isDemoMode) {
+      const all = await api.get('promotionLogs')
+      return all
+        .slice()
+        .sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')))
+        .map(logToApp)
+    }
+    const data = await fetchAllRows(() =>
+      supabase.from('promotion_logs').select('*')
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+    )
+    return data.map(logToApp)
   }
 }
+
+const logToApp = row => ({
+  id: row.id,
+  note: row.note ?? '',
+  promotedCount: row.promoted_count ?? row.promotedCount ?? 0,
+  archivedCount: row.archived_count ?? row.archivedCount ?? 0,
+  details: Array.isArray(row.details) ? row.details : [],
+  createdAt: fmtDT(row.created_at ?? row.createdAt)
+})
 
 // demo 寫入只保留正規化欄位，不存 parentName/phone（避免反正規化複本）
 function toCleanDemo(data) {

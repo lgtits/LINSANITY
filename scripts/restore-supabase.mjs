@@ -31,6 +31,7 @@ const TABLES = [
   ['broadcast_templates', 'id'],
   ['broadcast_logs', 'id'],
   ['line_contacts', 'user_id'],
+  ['promotion_logs', 'id'],
 ]
 
 let total = 0
