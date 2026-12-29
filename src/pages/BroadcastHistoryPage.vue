@@ -149,13 +149,13 @@
                 <span class="text-weight-bold">{{ log.sentAt }}</span>
                 <span
                   class="type-pill"
-                  :class="log.type === 'expense' ? 'type-pill--expense' : 'type-pill--general'"
+                  :class="typeClass(log.type)"
                 >
-                  {{ log.type === 'expense' ? '餐費通知' : '一般訊息' }}
+                  {{ typeLabel(log.type) }}
                 </span>
               </q-item-label>
               <q-item-label style="font-size: 12.5px" class="text-grey-6 q-mt-xs">
-                發送 {{ log.recipientCount }} 位家長
+                {{ logSummaryText(log) }}
                 <span v-if="log.failCount" class="text-negative q-ml-xs">
                   · 成功 {{ log.successCount }}／失敗 {{ log.failCount }}
                 </span>
@@ -168,11 +168,11 @@
           <div class="expansion-detail-body">
             <div
               v-for="(rec, idx) in log.records"
-              :key="`${rec.parentId ?? rec.studentId ?? idx}-${idx}`"
+              :key="`${rec.restaurantId ?? rec.parentId ?? rec.studentId ?? idx}-${idx}`"
               class="log-record-card"
             >
               <div class="row items-center q-gutter-xs q-mb-xs">
-                <span class="text-weight-bold text-body2">{{ rec.parentName ?? rec.studentName }}</span>
+                <span class="text-weight-bold text-body2">{{ rec.restaurantName ?? rec.parentName ?? rec.studentName }}</span>
                 <span
                   v-if="rec.status"
                   class="status-tag"
@@ -236,8 +236,29 @@ const sortOrder = ref('date_desc')
 
 const typeOptions = [
   { label: '一般訊息', value: 'general' },
-  { label: '餐費通知', value: 'expense' }
+  { label: '餐費通知', value: 'expense' },
+  { label: '店家訂餐', value: 'restaurant_order' }
 ]
+
+function typeLabel(type) {
+  if (type === 'expense') return '餐費通知'
+  if (type === 'restaurant_order') return '店家訂餐'
+  return '一般訊息'
+}
+
+function typeClass(type) {
+  if (type === 'expense') return 'type-pill--expense'
+  if (type === 'restaurant_order') return 'type-pill--restaurant'
+  return 'type-pill--general'
+}
+
+function logSummaryText(log) {
+  if (log.type === 'restaurant_order') {
+    const names = (log.records || []).map(r => r.restaurantName).filter(Boolean)
+    return names.length ? `發送給 ${names.join('、')}` : `發送 ${log.recipientCount} 間店家`
+  }
+  return `發送 ${log.recipientCount} 位家長`
+}
 
 function statusLabel(s) {
   if (s === 'success') return '成功'
@@ -293,7 +314,9 @@ const filtered = computed(() => {
   if (dateTo.value) list = list.filter(l => l.sentAt.slice(0, 10) <= dateTo.value)
   if (nameSearch.value.trim()) {
     const q = nameSearch.value.trim().toLowerCase()
-    list = list.filter(l => l.records.some(r => (r.parentName ?? r.studentName ?? '').toLowerCase().includes(q)))
+    list = list.filter(l =>
+      l.records.some(r => (r.restaurantName ?? r.parentName ?? r.studentName ?? '').toLowerCase().includes(q))
+    )
   }
   const sorters = {
     date_desc:  (a, b) => b.sentAt.localeCompare(a.sentAt),
@@ -559,6 +582,10 @@ const paged = computed(() => {
   background-color: color-mix(in srgb, var(--q-primary) 12%, white);
   color: var(--q-primary);
 }
+.type-pill--restaurant {
+  background-color: #fff3e0;
+  color: #c75b12;
+}
 .status-tag {
   display: inline-flex;
   align-items: center;
@@ -607,6 +634,10 @@ body.body--dark .type-pill--expense {
 }
 body.body--dark .type-pill--general {
   background-color: color-mix(in srgb, var(--q-primary) 20%, #242526);
+}
+body.body--dark .type-pill--restaurant {
+  background-color: #3b2d1f;
+  color: #f5b062;
 }
 body.body--dark .status-tag--success {
   background-color: rgba(76, 175, 80, 0.18);

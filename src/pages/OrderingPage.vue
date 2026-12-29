@@ -363,26 +363,8 @@
           <span class="text-primary text-weight-bold text-subtitle1">${{ batch.batchTotal }}</span>
         </div>
 
-        <div v-for="order in batch.studentOrders" :key="order.id" class="q-pl-xs q-mb-xs">
-          <div class="row items-start text-body2">
-            <span class="text-weight-medium q-mr-md" style="min-width: 86px">
-              {{ order.isStaff ? order.staffName : order.studentName }}
-              <span v-if="order.isStaff" class="pill-tag pill-tag--staff q-ml-xs">老師</span>
-            </span>
-            <div class="col">
-              <div v-for="item in order.items" :key="item.itemId" class="row text-grey-7">
-                <span class="col">
-                  {{ item.menuItemName }}<span v-if="item.qty > 1" class="text-primary"> ×{{ item.qty }}</span>
-                </span>
-                <span>${{ item.price * item.qty }}</span>
-              </div>
-            </div>
-            <span class="text-primary text-weight-bold q-ml-sm">${{ order.total }}</span>
-          </div>
-        </div>
-
         <!-- 品項彙總（方便叫餐・保留拖曳排序） -->
-        <div class="summary-box q-mt-sm">
+        <div class="summary-box">
           <div class="summary-header">
             <div class="row items-center text-caption text-weight-bold text-primary">
               <q-icon name="receipt" size="14px" class="q-mr-xs" />
@@ -475,8 +457,221 @@
             <span class="summary-amount text-weight-bold text-grey-9">${{ batch.batchTotal }}</span>
           </div>
         </div>
+
+        <!-- 人員／餐點明細（預設摺疊，需要再展開） -->
+        <div class="batch-detail-accordion q-mt-sm">
+          <button
+            type="button"
+            class="batch-detail-toggle"
+            :class="{ 'is-open': !!expandedBatchDetails[batch.batchId] }"
+            @click="toggleBatchDetail(batch.batchId)"
+          >
+            <span class="batch-detail-toggle-left">
+              <q-icon name="people_outline" size="15px" />
+              <span>人員明細（{{ batch.studentOrders.length }} 人）</span>
+            </span>
+            <span class="batch-detail-toggle-right">
+              <span>{{ expandedBatchDetails[batch.batchId] ? '收合' : '展開' }}</span>
+              <q-icon
+                name="expand_more"
+                size="16px"
+                class="batch-detail-chevron"
+                :class="{ 'is-rotated': !!expandedBatchDetails[batch.batchId] }"
+              />
+            </span>
+          </button>
+
+          <q-slide-transition>
+            <div v-show="!!expandedBatchDetails[batch.batchId]" class="batch-orders-list">
+              <div v-for="order in batch.studentOrders" :key="order.id" class="batch-order-row">
+                <div class="batch-order-person">
+                  <span class="batch-order-name">
+                    {{ order.isStaff ? order.staffName : order.studentName }}
+                  </span>
+                  <span v-if="order.isStaff" class="pill-tag pill-tag--staff">老師</span>
+                </div>
+
+                <div class="batch-order-items">
+                  <div v-for="item in order.items" :key="item.itemId" class="batch-order-item">
+                    <span class="batch-order-item-name">
+                      {{ item.menuItemName }}<span v-if="item.qty > 1" class="batch-order-item-qty">×{{ item.qty }}</span>
+                    </span>
+                    <span v-if="order.items.length > 1" class="batch-order-item-price">
+                      ${{ item.price * item.qty }}
+                    </span>
+                  </div>
+                </div>
+
+                <span class="batch-order-total">${{ order.total }}</span>
+              </div>
+            </div>
+          </q-slide-transition>
+        </div>
+
+        <!-- 店家 LINE 傳送操作列 -->
+        <div class="batch-card-actions q-mt-sm">
+          <div class="batch-line-status">
+            <span v-if="batchSentMap[batch.batchId]" class="line-status-pill line-status-pill--sent">
+              <q-icon name="check_circle" size="13px" />
+              {{ batchSentMap[batch.batchId].simulated ? '已模擬傳送' : '已傳 LINE' }}
+              {{ formatSentTime(batchSentMap[batch.batchId].sentAt) }}
+            </span>
+            <span
+              v-else-if="getBatchRestaurant(batch)?.lineUserId"
+              class="line-status-pill line-status-pill--linked"
+            >
+              <q-icon name="link" size="13px" />
+              LINE：{{ lineContactMap[getBatchRestaurant(batch).lineUserId] || '已綁定' }}
+            </span>
+            <span v-else class="line-status-pill line-status-pill--unlinked">
+              <q-icon name="link_off" size="13px" />
+              未綁定 LINE
+            </span>
+          </div>
+
+          <q-btn
+            unelevated
+            no-caps
+            :icon="batchSentMap[batch.batchId] ? 'refresh' : 'send'"
+            :label="batchSentMap[batch.batchId] ? '再次傳送 LINE' : '傳送 LINE 給店家'"
+            :class="[
+              'batch-line-btn',
+              batchSentMap[batch.batchId] || !getBatchRestaurant(batch)?.lineUserId
+                ? 'toolbar-btn-secondary'
+                : 'batch-line-btn--primary'
+            ]"
+            @click="openSendLineDialog(batch)"
+          />
+        </div>
       </div>
     </template>
+
+    <!-- ══════ 傳送 LINE 給店家確認 Dialog ══════ -->
+    <q-dialog v-model="showSendLineDialog" :persistent="sendingLine">
+      <q-card class="modern-dialog-card modern-dialog-card--wide">
+        <q-card-section class="modern-dialog-header">
+          <div class="row items-center no-wrap q-gutter-sm">
+            <q-icon name="chat" size="18px" class="line-brand-icon" />
+            <span class="text-subtitle1 text-weight-bold">傳送 LINE 給店家</span>
+            <span v-if="sendDialog.restaurantName" class="dialog-chip">{{ sendDialog.restaurantName }}</span>
+          </div>
+          <q-space />
+          <q-btn
+            icon="close"
+            flat
+            round
+            dense
+            size="sm"
+            class="text-grey-6"
+            :disable="sendingLine"
+            v-close-popup
+          />
+        </q-card-section>
+
+        <q-card-section class="modern-dialog-body q-gutter-y-sm">
+          <!-- 未綁定 LINE 提醒 -->
+          <div v-if="!sendDialog.lineUserId" class="dialog-notice dialog-notice--warning">
+            <q-icon name="warning_amber" size="18px" class="dialog-notice-icon" />
+            <div class="col">
+              <div class="text-weight-bold">此餐廳尚未綁定 LINE，無法直接送出</div>
+              <div class="text-caption q-mt-xs">
+                您仍可複製下方訂餐內容手動傳送，或先至訂餐管理綁定 LINE 好友。
+                <span v-if="sendDialog.phone" class="q-ml-xs">電話：<strong>{{ sendDialog.phone }}</strong></span>
+              </div>
+            </div>
+            <q-btn
+              flat
+              dense
+              no-caps
+              size="sm"
+              color="primary"
+              label="前往綁定"
+              @click="goToRestaurantLineSettings"
+            />
+          </div>
+
+          <!-- 已傳送過提醒（防重複叫餐） -->
+          <div v-if="sendDialog.lastSent" class="dialog-notice dialog-notice--info">
+            <q-icon name="info" size="18px" class="dialog-notice-icon" />
+            <div class="col">
+              此筆訂單已於 <strong>{{ sendDialog.lastSent.sentAt }}</strong>
+              {{ sendDialog.lastSent.simulated ? '模擬傳送' : '傳送' }}過，請確認是否需要再次傳送。
+            </div>
+          </div>
+
+          <!-- 訊息內容區 -->
+          <div class="modern-dialog-section">
+            <div class="row items-center justify-between q-mb-xs">
+              <div class="row items-center q-gutter-xs">
+                <span class="text-caption text-weight-bold text-grey-8">訊息內容</span>
+                <span v-if="sendDialog.lineUserId" class="line-status-pill line-status-pill--linked">
+                  收件：{{ sendDialog.lineDisplayName || '已綁定 LINE' }}
+                </span>
+              </div>
+              <q-btn
+                v-if="sendDialog.message !== sendDialog.defaultMessage"
+                flat
+                dense
+                no-caps
+                size="xs"
+                color="grey-7"
+                icon="restart_alt"
+                label="重設內容"
+                @click="sendDialog.message = sendDialog.defaultMessage"
+              />
+            </div>
+
+            <q-input
+              v-model="sendDialog.message"
+              type="textarea"
+              outlined
+              autogrow
+              :disable="sendingLine"
+              :input-style="{ minHeight: '148px', lineHeight: '1.6' }"
+            />
+            <div class="text-caption text-grey-6 q-mt-xs">
+              已依品項彙總順序產生，可直接補充備註（例如送達時間、餐具或加點說明）。
+            </div>
+          </div>
+        </q-card-section>
+
+        <q-card-actions class="modern-dialog-footer justify-between">
+          <q-btn
+            unelevated
+            no-caps
+            icon="content_copy"
+            label="複製內容"
+            class="toolbar-btn-secondary"
+            :disable="!sendDialog.message.trim()"
+            @click="copyOrderMessage"
+          />
+
+          <div class="row items-center q-gutter-sm">
+            <q-btn
+              unelevated
+              no-caps
+              label="取消"
+              class="toolbar-btn-secondary"
+              :disable="sendingLine"
+              v-close-popup
+            />
+            <q-btn
+              unelevated
+              no-caps
+              icon="send"
+              :label="sendDialog.lastSent ? '再次送出' : '送出 LINE'"
+              class="toolbar-btn-primary batch-line-btn--primary"
+              :loading="sendingLine"
+              :disable="!sendDialog.lineUserId || !sendDialog.message.trim() || sendingLine"
+              @click="sendLineToRestaurant"
+            >
+              <q-tooltip v-if="!sendDialog.lineUserId">此餐廳尚未綁定 LINE，無法送出</q-tooltip>
+              <q-tooltip v-else-if="!sendDialog.message.trim()">請輸入訊息內容</q-tooltip>
+            </q-btn>
+          </div>
+        </q-card-actions>
+      </q-card>
+    </q-dialog>
 
     <!-- ══════ 快速新增餐點 Dialog（統一分區圓角白卡風格）══════ -->
     <q-dialog v-model="showAddMenuItem" persistent>
@@ -548,6 +743,7 @@
 
 <script setup>
 import { ref, computed, reactive, onMounted, onBeforeUnmount } from 'vue'
+import { useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 
 import { studentService } from '../services/studentService'
@@ -555,9 +751,13 @@ import { staffService } from '../services/staffService'
 import { restaurantService } from '../services/restaurantService'
 import { orderService } from '../services/orderService'
 import { mealService } from '../services/mealService'
+import { broadcastService } from '../services/broadcastService'
+import { lineContactService } from '../services/lineContactService'
 import { localDate, localDateTime } from '../lib/datetime'
+import { buildRestaurantOrderMessage } from '../lib/messageBuilder'
 
 const $q = useQuasar()
+const router = useRouter()
 const loading = ref(true)
 
 const today = localDate()
@@ -567,6 +767,8 @@ const studentOrders = ref([])
 const allStudents = ref([])
 const allStaff = ref([])
 const restaurants = ref([])
+const lineContacts = ref([])
+const restaurantOrderLogs = ref([])
 const menuItems = ref([])
 const hasLoaded = ref(false)
 const confirmedOrders = ref([])
@@ -868,16 +1070,196 @@ async function loadConfirmedOrders() {
 
 onMounted(async () => {
   try {
-    ;[allStudents.value, restaurants.value, allStaff.value] = await Promise.all([
+    ;[
+      allStudents.value,
+      restaurants.value,
+      allStaff.value,
+      lineContacts.value,
+      restaurantOrderLogs.value
+    ] = await Promise.all([
       studentService.getAll(),
       restaurantService.getAll(),
-      staffService.getAll().catch(() => [])
+      staffService.getAll().catch(() => []),
+      lineContactService.getAll().catch(() => []),
+      broadcastService.getRestaurantOrderLogs().catch(() => [])
     ])
     await loadConfirmedOrders()
   } finally {
     loading.value = false
   }
 })
+
+// ── 已確認訂單明細展開狀態（預設全部摺疊） ──
+const expandedBatchDetails = reactive({})
+function toggleBatchDetail(batchId) {
+  expandedBatchDetails[batchId] = !expandedBatchDetails[batchId]
+}
+
+// ── 餐廳 LINE 綁定與已傳送狀態 ──
+const restaurantById = computed(() => {
+  const map = new Map()
+  for (const r of restaurants.value) map.set(r.id, r)
+  return map
+})
+
+const lineContactMap = computed(() => {
+  const map = {}
+  for (const c of lineContacts.value) {
+    map[c.userId] = c.displayName || c.userId
+  }
+  return map
+})
+
+const batchSentMap = computed(() => {
+  const map = {}
+  for (const log of restaurantOrderLogs.value) {
+    for (const rec of log.records || []) {
+      if (!rec.batchId) continue
+      if (rec.status !== 'success' && rec.status !== 'simulated') continue
+      if (!map[rec.batchId]) {
+        map[rec.batchId] = {
+          sentAt: log.sentAt,
+          simulated: rec.status === 'simulated'
+        }
+      }
+    }
+  }
+  return map
+})
+
+function getBatchRestaurant(batch) {
+  return restaurantById.value.get(batch.restaurantId) || null
+}
+
+function formatSentTime(sentAt) {
+  if (!sentAt) return ''
+  return sentAt.slice(0, 10) === orderDate.value ? sentAt.slice(11, 16) : sentAt.slice(5, 16)
+}
+
+// ── 傳送 LINE 給店家 Dialog ──
+const showSendLineDialog = ref(false)
+const sendingLine = ref(false)
+const sendDialog = reactive({
+  batchId: '',
+  restaurantId: '',
+  restaurantName: '',
+  phone: '',
+  lineUserId: '',
+  lineDisplayName: '',
+  lastSent: null,
+  defaultMessage: '',
+  message: ''
+})
+
+function openSendLineDialog(batch) {
+  const restaurant = getBatchRestaurant(batch)
+  const lineUserId = restaurant?.lineUserId || ''
+  const defaultMsg = buildRestaurantOrderMessage({
+    date: orderDate.value,
+    itemSummary: batch.itemSummary,
+    portions: batch.portions,
+    total: batch.batchTotal,
+    isToday: orderDate.value === today
+  })
+
+  sendDialog.batchId = batch.batchId
+  sendDialog.restaurantId = batch.restaurantId || ''
+  sendDialog.restaurantName = batch.restaurantName || restaurant?.name || ''
+  sendDialog.phone = restaurant?.phone || ''
+  sendDialog.lineUserId = lineUserId
+  sendDialog.lineDisplayName = lineUserId ? (lineContactMap.value[lineUserId] || '') : ''
+  sendDialog.lastSent = batchSentMap.value[batch.batchId] || null
+  sendDialog.defaultMessage = defaultMsg
+  sendDialog.message = defaultMsg
+  showSendLineDialog.value = true
+}
+
+function goToRestaurantLineSettings() {
+  showSendLineDialog.value = false
+  router.push('/restaurants')
+}
+
+async function copyOrderMessage() {
+  const text = sendDialog.message.trim()
+  if (!text) return
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text)
+    } else {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      document.execCommand('copy')
+      document.body.removeChild(ta)
+    }
+    $q.notify({ message: '已複製訂餐內容', color: 'positive', icon: 'content_copy', timeout: 2000 })
+  } catch {
+    $q.notify({ message: '複製失敗，請手動選取複製', color: 'negative', icon: 'error' })
+  }
+}
+
+async function sendLineToRestaurant() {
+  const text = sendDialog.message.trim()
+  if (sendingLine.value || !sendDialog.lineUserId || !text) return
+
+  sendingLine.value = true
+  try {
+    const res = await broadcastService.send({
+      type: 'restaurant_order',
+      records: [
+        {
+          batchId: sendDialog.batchId,
+          orderDate: orderDate.value,
+          restaurantId: sendDialog.restaurantId,
+          restaurantName: sendDialog.restaurantName,
+          lineUserId: sendDialog.lineUserId,
+          message: text
+        }
+      ]
+    })
+
+    if (res.failCount > 0) {
+      const errMsg = res.log?.records?.[0]?.error || '請確認 LINE 設定或好友狀態'
+      $q.notify({
+        message: `傳送失敗：${errMsg}`,
+        color: 'negative',
+        icon: 'error',
+        timeout: 4000
+      })
+      return
+    }
+
+    restaurantOrderLogs.value = await broadcastService.getRestaurantOrderLogs().catch(() => restaurantOrderLogs.value)
+    showSendLineDialog.value = false
+
+    if (res.simulated) {
+      $q.notify({
+        message: `模擬傳送完成：「${sendDialog.restaurantName}」（尚未接 LINE token，未真正送出）`,
+        color: 'grey-8',
+        icon: 'science',
+        timeout: 4000
+      })
+    } else {
+      $q.notify({
+        message: `已傳送訂餐訊息給「${sendDialog.restaurantName}」`,
+        color: 'positive',
+        icon: 'check_circle',
+        timeout: 3000
+      })
+    }
+  } catch (err) {
+    $q.notify({
+      message: `傳送失敗：${err?.message || err}`,
+      color: 'negative',
+      icon: 'error'
+    })
+  } finally {
+    sendingLine.value = false
+  }
+}
 
 async function onRestaurantChange(id) {
   menuItems.value = id ? await restaurantService.getMenuItems(id) : []
@@ -1419,12 +1801,229 @@ async function confirmOrder() {
   border-radius: 10px;
   padding: 12px 14px;
 }
+.batch-detail-accordion {
+  border: 1px solid #eaedf2;
+  border-radius: 8px;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+.batch-detail-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 7px 11px;
+  border: none;
+  background-color: #f7f8fa;
+  color: #5f6672;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.batch-detail-toggle:hover {
+  background-color: #eef1f5;
+  color: #26292e;
+}
+.batch-detail-toggle.is-open {
+  border-bottom: 1px solid #eaedf2;
+  color: var(--q-primary);
+}
+.batch-detail-toggle-left,
+.batch-detail-toggle-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.batch-detail-toggle-right {
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.85;
+}
+.batch-detail-chevron {
+  transition: transform 0.2s ease;
+}
+.batch-detail-chevron.is-rotated {
+  transform: rotate(180deg);
+}
+.batch-orders-list {
+  background-color: #ffffff;
+}
+.batch-order-row {
+  display: grid;
+  grid-template-columns: minmax(84px, 108px) minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 10px;
+  padding: 6px 10px;
+  font-size: 13.5px;
+  line-height: 1.45;
+  background-color: #ffffff;
+  border-bottom: 1px solid #eef0f4;
+  transition: background-color 0.12s ease;
+}
+.batch-order-row:last-child {
+  border-bottom: none;
+}
+.batch-order-row:nth-child(even) {
+  background-color: #f8f9fb;
+}
+.batch-order-row:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 7%, #ffffff);
+}
+.batch-order-person {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  min-width: 0;
+}
+.batch-order-name {
+  font-weight: 600;
+  color: #26292e;
+  word-break: break-word;
+}
+.batch-order-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding-left: 10px;
+  border-left: 2px solid #e6e9ef;
+}
+.batch-order-item {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  color: #4b525e;
+}
+.batch-order-item-name {
+  min-width: 0;
+  word-break: break-word;
+}
+.batch-order-item-qty {
+  margin-left: 3px;
+  color: var(--q-primary);
+  font-weight: 600;
+}
+.batch-order-item-price {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: #8c95a3;
+  font-variant-numeric: tabular-nums;
+}
+.batch-order-total {
+  min-width: 48px;
+  text-align: right;
+  font-weight: 700;
+  color: var(--q-primary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+@media (max-width: 480px) {
+  .batch-order-row {
+    grid-template-columns: 76px minmax(0, 1fr) auto;
+    column-gap: 8px;
+    padding: 6px 8px;
+    font-size: 13px;
+  }
+  .batch-order-items {
+    padding-left: 8px;
+  }
+  .batch-order-total {
+    min-width: 42px;
+  }
+}
+.batch-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed #e6e8ec;
+}
+.batch-line-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.line-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.line-status-pill--sent {
+  background-color: #e8f5e9;
+  color: #2e7d32;
+}
+.line-status-pill--linked {
+  background-color: #e6f7ed;
+  color: #069c42;
+}
+.line-status-pill--unlinked {
+  background-color: #fff3e0;
+  color: #c75b12;
+}
+.batch-line-btn {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.batch-line-btn :deep(.q-icon) {
+  font-size: 15px;
+  margin-right: 4px;
+}
+.batch-line-btn--primary {
+  background-color: #06c755 !important;
+  color: #ffffff !important;
+}
+.batch-line-btn--primary:hover:not(:disabled) {
+  background-color: #05b34c !important;
+}
+.line-brand-icon {
+  color: #06c755;
+}
+.dialog-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 9px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.dialog-notice-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+.dialog-notice--warning {
+  background-color: #fff8eb;
+  border: 1px solid #f5d69b;
+  color: #8a5300;
+}
+.dialog-notice--info {
+  background-color: #edf6ff;
+  border: 1px solid #bddbfa;
+  color: #155a9c;
+}
 
 /* ── 統一彈窗風格 ── */
 .modern-dialog-card {
   width: min(95vw, 440px);
   border-radius: 12px !important;
   overflow: hidden;
+}
+.modern-dialog-card--wide {
+  width: min(95vw, 520px);
 }
 .modern-dialog-header {
   display: flex;
@@ -1721,6 +2320,72 @@ body.body--dark .summary-overview-card,
 body.body--dark .batch-card {
   background-color: #242526;
   border-color: #3a3b3c;
+}
+body.body--dark .batch-detail-accordion {
+  background-color: #242526;
+  border-color: #3a3b3c;
+}
+body.body--dark .batch-detail-toggle {
+  background-color: #2c2d2f;
+  color: #b0b3b8;
+}
+body.body--dark .batch-detail-toggle:hover {
+  background-color: #343639;
+  color: #e4e6eb;
+}
+body.body--dark .batch-detail-toggle.is-open {
+  border-bottom-color: #3a3b3c;
+  color: var(--q-primary);
+}
+body.body--dark .batch-orders-list {
+  background-color: #242526;
+}
+body.body--dark .batch-order-row {
+  background-color: #242526;
+  border-bottom-color: #333538;
+}
+body.body--dark .batch-order-row:nth-child(even) {
+  background-color: #2b2d30;
+}
+body.body--dark .batch-order-row:hover {
+  background-color: color-mix(in srgb, var(--q-primary) 14%, #242526);
+}
+body.body--dark .batch-order-name {
+  color: #e4e6eb;
+}
+body.body--dark .batch-order-items {
+  border-left-color: #3e4044;
+}
+body.body--dark .batch-order-item {
+  color: #c2c6ce;
+}
+body.body--dark .batch-order-item-price {
+  color: #8a8f99;
+}
+body.body--dark .batch-card-actions {
+  border-color: #3a3b3c;
+}
+body.body--dark .line-status-pill--sent {
+  background-color: rgba(76, 175, 80, 0.18);
+  color: #81c784;
+}
+body.body--dark .line-status-pill--linked {
+  background-color: rgba(6, 199, 85, 0.18);
+  color: #4ade80;
+}
+body.body--dark .line-status-pill--unlinked {
+  background-color: #3b2d1f;
+  color: #f5b062;
+}
+body.body--dark .dialog-notice--warning {
+  background-color: #332714;
+  border-color: #664c1f;
+  color: #f5c678;
+}
+body.body--dark .dialog-notice--info {
+  background-color: #162a3d;
+  border-color: #274d70;
+  color: #90caf9;
 }
 body.body--dark .order-person-name {
   color: #e4e6eb;

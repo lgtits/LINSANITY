@@ -43,3 +43,28 @@ export function buildExpenseMessage({ parentName, date, kids, balance, topups = 
   lines.push(`${balanceLabel} $${balance}。`)
   return lines.join('\n')
 }
+
+/**
+ * 組裝傳送給店家的 LINE 訂餐訊息（依品項彙總順序，不含學生個資）
+ * @param {object} opts
+ * @param {string} opts.date - YYYY-MM-DD
+ * @param {{ name: string, qty: number, count: number, amount: number }[]} opts.itemSummary
+ * @param {number} opts.portions
+ * @param {number} opts.total
+ * @param {boolean} [opts.isToday=true]
+ */
+export function buildRestaurantOrderMessage({ date, itemSummary, portions, total, isToday = true }) {
+  const dateText = formatDate(date)
+  const header = isToday
+    ? `您好，我們是普拉斯補習班，以下是今日（${dateText}）訂餐內容：`
+    : `您好，我們是普拉斯補習班，以下是 ${dateText} 訂餐內容：`
+
+  const lines = [header]
+  for (const item of itemSummary) {
+    const itemLabel = item.qty > 1 ? `${item.name}（×${item.qty}）` : item.name
+    lines.push(`・${itemLabel} × ${item.count} 份`)
+  }
+  lines.push(`共 ${portions} 份，總金額 $${total}`)
+  lines.push('再麻煩您了，謝謝！')
+  return lines.join('\n')
+}

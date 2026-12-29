@@ -61,6 +61,22 @@ export const broadcastService = {
     return data.map(logToApp)
   },
 
+  async getRestaurantOrderLogs() {
+    if (isDemoMode) {
+      const logs = await api.get('broadcastLogs')
+      return logs
+        .filter(l => l.type === 'restaurant_order')
+        .sort((a, b) => b.sentAt.localeCompare(a.sentAt))
+    }
+    const data = await fetchAllRows(() =>
+      supabase.from('broadcast_logs').select('*')
+        .eq('type', 'restaurant_order')
+        .order('sent_at', { ascending: false })
+        .order('id', { ascending: true })
+    )
+    return data.map(logToApp)
+  },
+
   // records: [{ parentId, parentName, lineUserId, message }]
   // 回傳 { successCount, failCount, log }
   async send({ type, records }) {
