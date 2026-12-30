@@ -268,7 +268,7 @@
             </div>
           </div>
           <div class="text-subtitle2 text-weight-bold q-ml-sm" :class="tx.type === 'topup' ? 'text-positive' : 'text-negative'">
-            {{ tx.type === 'topup' ? '+' : '' }}${{ Math.abs(tx.amount).toLocaleString() }}
+            {{ tx.type === 'topup' ? '+' : '-' }}${{ Math.abs(tx.amount).toLocaleString() }}
           </div>
         </div>
       </div>

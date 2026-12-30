@@ -382,18 +382,18 @@
               :class="{ 'sticky-edge': !showMealCol }"
             >
               <q-badge
-                :color="classBadgeColor(row.entry.classType)"
-                :outline="!row.entry.classType"
+                :color="classBadgeColor(row.activeClassType)"
+                :outline="!row.activeClassType"
                 class="cursor-pointer q-px-xs q-py-xs clickable-badge"
               >
-                {{ classLabel(row.entry.classType) }}
+                {{ classLabel(row.activeClassType) }}
                 <q-menu auto-close>
                   <q-list dense style="min-width: 175px">
                     <q-item
                       v-for="ct in activeClassTypes"
                       :key="ct.id"
                       clickable
-                      :active="row.entry.classType === ct.id"
+                      :active="row.activeClassType === ct.id"
                       @click="updateClassType(row.student.id, ct.id)"
                     >
                       <q-item-section>
@@ -406,7 +406,7 @@
                     <q-separator />
                     <q-item
                       clickable
-                      :active="!row.entry.classType"
+                      :active="!row.activeClassType"
                       @click="updateClassType(row.student.id, '')"
                     >
                       <q-item-section>
@@ -425,16 +425,16 @@
               :class="{ 'meal-no-class': !showClassCol }"
             >
               <span
-                v-if="showClassCol && (row.entry.classType === 'none' || row.classDef?.billingMode === 'mixed')"
+                v-if="showClassCol && (!row.activeClassType || row.activeClassType === 'none' || !row.activeClassDef || row.activeClassDef.billingMode === 'mixed')"
                 class="text-grey-5"
               >—</span>
               <q-badge
                 v-else
-                :color="row.entry.withMeal ? 'orange-7' : 'grey-6'"
+                :color="row.activeWithMeal ? 'orange-7' : 'grey-6'"
                 class="cursor-pointer q-px-xs q-py-xs clickable-badge"
                 @click="toggleMeal(row.student.id)"
               >
-                {{ row.entry.withMeal ? '含用餐' : '不含用餐' }}
+                {{ row.activeWithMeal ? '含用餐' : '不含用餐' }}
                 <q-tooltip :delay="400">點擊切換用餐</q-tooltip>
               </q-badge>
             </td>
@@ -1322,6 +1322,7 @@ import * as XLSX from 'xlsx'
 import { studentService } from '../services/studentService'
 import { checkinService } from '../services/checkinService'
 import { localDate } from '../lib/datetime'
+import { roundMoney, toNonNegNum, toPosInt } from '../lib/money'
 
 const route = useRoute()
 const $q = useQuasar()
@@ -1495,8 +1496,9 @@ const showPricingCols = computed(() => showBilling.value)
 
 function hasMonthActivity(entry) {
   if (!entry) return false
-  if (entry.classType) return true
-  if (entry.withMeal) return true
+  if (entry.plannedClassType && entry.plannedClassType !== 'none') return true
+  if (entry.classType && entry.classType !== 'none') return true
+  if (entry.plannedWithMeal || entry.withMeal) return true
   if ((entry.plannedExtraServices || []).length > 0) return true
   if ((entry.extraServices || []).length > 0) return true
   if (Object.keys(entry.plannedRecords || {}).length > 0) return true
@@ -1600,16 +1602,14 @@ function classLabel(typeId) {
   if (!typeId) return '選班別'
   const ct = classTypeMap.value.get(typeId)
   if (ct) return ct.name
-  const fallback = DEFAULT_CLASS_TYPES.find(d => d.id === typeId)
-  return fallback ? fallback.name : '已移除班別'
+  return '已移除班別'
 }
 
 function classBadgeColor(typeId) {
   if (!typeId) return 'grey-6'
   const ct = classTypeMap.value.get(typeId)
   if (ct) return ct.color || 'primary'
-  const fallback = DEFAULT_CLASS_TYPES.find(d => d.id === typeId)
-  return fallback ? fallback.color : 'grey-6'
+  return 'warning'
 }
 
 // ── 學校分組 Tab ──
@@ -1686,6 +1686,9 @@ const openDaySet = computed(
 
 function emptyEntry() {
   return {
+    plannedClassType: '',
+    plannedWithMeal: false,
+    classSynced: false,
     classType: '',
     withMeal: false,
     plannedExtraServices: [],
@@ -1700,21 +1703,58 @@ function getEntry(studentId) {
   return recordsMap.value[studentId] || emptyEntry()
 }
 
+function getPlanClassType(entry) {
+  return entry.plannedClassType || ''
+}
+
+function getActualClassType(entry) {
+  return entry.classSynced ? entry.classType || '' : entry.plannedClassType || ''
+}
+
+function getPlanWithMeal(entry) {
+  return Boolean(entry.plannedWithMeal)
+}
+
+function getActualWithMeal(entry) {
+  return entry.classSynced ? Boolean(entry.withMeal) : Boolean(entry.plannedWithMeal)
+}
+
 function getActualExtraList(entry) {
   return entry.extraServicesSynced ? entry.extraServices || [] : entry.plannedExtraServices || []
 }
 
-// ── 預先計算的有效狀態：非休假日預設為 'present'（除非為不上課／混合班，或明確標記為 'none'）──
-function shouldDefaultPlanPresent(entry, classDef, enableClass) {
+// 切換混合班 ↔ 一般班時，將既有日期狀態轉換為目標格式，避免畫面顯示與計費脫鉤
+function remapDayRecords(dayMap, toMixed) {
+  const out = {}
+  for (const [k, v] of Object.entries(dayMap || {})) {
+    if (!v || v === 'none') {
+      if (v === 'none') out[k] = 'none'
+      continue
+    }
+    if (toMixed) {
+      if (v === 'present') out[k] = 'full'
+      else if (v === 'absent') out[k] = 'leave'
+      else out[k] = v
+    } else {
+      if (v === 'full' || v === 'half') out[k] = 'present'
+      else if (v === 'leave') out[k] = 'absent'
+      else out[k] = v
+    }
+  }
+  return out
+}
+
+// ── 預先計算的有效狀態：非休假日預設為 'present'（除非未選班別／不上課／混合班，或明確標記為 'none'）──
+function shouldDefaultPlanPresent(planClassType, classDef, enableClass) {
   if (!enableClass) return true
-  if (entry.classType === 'none') return false
-  if (classDef?.billingMode === 'mixed') return false
+  if (!planClassType || planClassType === 'none' || !classDef) return false
+  if (classDef.billingMode === 'mixed') return false
   return true
 }
 
-function buildEffectivePlanMap(entry, classDef, openSet, enableClass) {
+function buildEffectivePlanMap(entry, planClassType, classDef, openSet, enableClass) {
   const raw = entry.plannedRecords || {}
-  const defaultPresent = shouldDefaultPlanPresent(entry, classDef, enableClass)
+  const defaultPresent = shouldDefaultPlanPresent(planClassType, classDef, enableClass)
   const out = {}
   for (const dayKey of openSet) {
     const v = raw[dayKey]
@@ -1746,20 +1786,21 @@ function calcPeriod(classDef, withMeal, effectiveDayMap, extraItems, opts) {
   let halfCount = 0
   const isMixed = enableClass && classDef?.billingMode === 'mixed'
 
+  // 跨模式防禦：就算班別計費模式後來被修改，仍統一辨識 full/half/present 與 leave/absent
   for (const status of Object.values(effectiveDayMap || {})) {
     if (isMixed) {
-      if (status === 'full') {
+      if (status === 'full' || status === 'present') {
         fullCount++
         presentCount++
       } else if (status === 'half') {
         halfCount++
         presentCount++
-      } else if (status === 'leave') {
+      } else if (status === 'leave' || status === 'absent') {
         absentCount++
       }
     } else {
-      if (status === 'present') presentCount++
-      else if (status === 'absent') absentCount++
+      if (status === 'present' || status === 'full' || status === 'half') presentCount++
+      else if (status === 'absent' || status === 'leave') absentCount++
     }
   }
 
@@ -1771,27 +1812,31 @@ function calcPeriod(classDef, withMeal, effectiveDayMap, extraItems, opts) {
   if (enableBilling) {
     if (enableClass && classDef && classDef.id !== 'none') {
       if (classDef.billingMode === 'mixed') {
-        classFee = fullCount * classDef.fullDaily + halfCount * classDef.halfDaily
+        classFee = roundMoney(fullCount * classDef.fullDaily + halfCount * classDef.halfDaily)
         useDaily = true
       } else if (classDef.billingMode === 'threshold') {
         useDaily = absentCount > threshold
-        const flatRate = effectiveMeal ? classDef.flatMeal : classDef.flat
-        const dailyRate = effectiveMeal ? classDef.dailyMeal : classDef.daily
-        classFee = useDaily ? presentCount * dailyRate : flatRate
+        const flatRate = effectiveMeal
+          ? (classDef.flatMeal > 0 ? classDef.flatMeal : classDef.flat)
+          : classDef.flat
+        const dailyRate = effectiveMeal
+          ? (classDef.dailyMeal > 0 ? classDef.dailyMeal : classDef.daily)
+          : classDef.daily
+        classFee = roundMoney(useDaily ? presentCount * dailyRate : flatRate)
       } else if (classDef.billingMode === 'daily') {
         useDaily = true
-        classFee = presentCount * classDef.daily
-        if (effectiveMeal && mealCfg.amount > 0) {
-          mealFee = mealCfg.billingType === 'daily' ? presentCount * mealCfg.amount : mealCfg.amount
+        classFee = roundMoney(presentCount * classDef.daily)
+        if (effectiveMeal && mealCfg.amount > 0 && presentCount > 0) {
+          mealFee = roundMoney(mealCfg.billingType === 'daily' ? presentCount * mealCfg.amount : mealCfg.amount)
         }
       } else {
-        classFee = classDef.flat
+        classFee = roundMoney(classDef.flat)
         if (effectiveMeal && mealCfg.amount > 0) {
-          mealFee = mealCfg.billingType === 'daily' ? presentCount * mealCfg.amount : mealCfg.amount
+          mealFee = roundMoney(mealCfg.billingType === 'daily' ? presentCount * mealCfg.amount : mealCfg.amount)
         }
       }
     } else if (!enableClass && effectiveMeal && mealCfg.amount > 0) {
-      mealFee = mealCfg.billingType === 'daily' ? presentCount * mealCfg.amount : mealCfg.amount
+      mealFee = roundMoney(mealCfg.billingType === 'daily' ? presentCount * mealCfg.amount : mealCfg.amount)
     }
   }
 
@@ -1801,11 +1846,14 @@ function calcPeriod(classDef, withMeal, effectiveDayMap, extraItems, opts) {
   for (const item of extraItems || []) {
     const def = svcMap.get(item.id)
     if (!def) continue
-    const qty = def.multiPerson ? Math.max(1, Number(item.qty || 1)) : 1
-    const subtotal = enableBilling ? def.amount * qty : 0
-    extraFee += subtotal
+    const qty = def.multiPerson ? toPosInt(item.qty, 1) : 1
+    const subtotal = enableBilling ? roundMoney(def.amount * qty) : 0
+    extraFee = roundMoney(extraFee + subtotal)
     validExtras.push({ id: item.id, qty, def, subtotal })
   }
+
+  const baseFee = roundMoney(classFee + mealFee)
+  const total = roundMoney(baseFee + extraFee)
 
   return {
     presentCount,
@@ -1815,8 +1863,8 @@ function calcPeriod(classDef, withMeal, effectiveDayMap, extraItems, opts) {
     classFee,
     mealFee,
     extraFee,
-    baseFee: classFee + mealFee,
-    total: classFee + mealFee + extraFee,
+    baseFee,
+    total,
     validExtras,
     useDaily
   }
@@ -1824,7 +1872,9 @@ function calcPeriod(classDef, withMeal, effectiveDayMap, extraItems, opts) {
 
 function feeBreakdownLines(row, calc) {
   const lines = []
-  const ct = showClassCol.value ? row.classDef : null
+  const isPlanCalc = calc === row.planCalc
+  const ct = showClassCol.value ? (isPlanCalc ? row.planClassDef : row.actualClassDef) : null
+  const withMeal = isPlanCalc ? getPlanWithMeal(row.entry) : getActualWithMeal(row.entry)
   if (ct && ct.id !== 'none' && calc.classFee > 0) {
     if (ct.billingMode === 'mixed') {
       lines.push(
@@ -1833,7 +1883,9 @@ function feeBreakdownLines(row, calc) {
     } else if (ct.billingMode === 'threshold') {
       const th = monthConfig.value.absentThreshold ?? 7
       if (calc.useDaily) {
-        const rate = showMealCol.value && row.entry.withMeal ? ct.dailyMeal : ct.daily
+        const rate = showMealCol.value && withMeal
+          ? (ct.dailyMeal > 0 ? ct.dailyMeal : ct.daily)
+          : ct.daily
         lines.push(
           `${ct.name}（請假 ${calc.absentCount} > ${th} 天改按日）：${calc.presentCount}天 × $${fmtNum(rate)} = $${fmtNum(calc.classFee)}`
         )
@@ -1890,13 +1942,19 @@ const filteredRows = computed(() => {
       if (q && !s.name.toLowerCase().includes(q)) return false
       if (enableClass) {
         const entry = getEntry(s.id)
-        if (selectedClassFilter.value !== 'all' && entry.classType !== selectedClassFilter.value) {
+        const planCT = getPlanClassType(entry)
+        const actualCT = getActualClassType(entry)
+        const displayCT = planMode ? planCT : actualCT
+        if (selectedClassFilter.value !== 'all' && displayCT !== selectedClassFilter.value) {
           return false
         }
         if (hideNoClass.value) {
-          const hasClass = Boolean(entry.classType && entry.classType !== 'none')
-          const hasPlanExtra = (entry.plannedExtraServices || []).length > 0
-          const hasActExtra = getActualExtraList(entry).length > 0
+          const hasPlanClass = Boolean(planCT && planCT !== 'none')
+          const hasActualClass = Boolean(actualCT && actualCT !== 'none')
+          const hasClass = planMode ? hasPlanClass : (hasActualClass || hasPlanClass)
+          const svcMap = extraServiceMap.value
+          const hasPlanExtra = (entry.plannedExtraServices || []).some(i => svcMap.has(i.id))
+          const hasActExtra = getActualExtraList(entry).some(i => svcMap.has(i.id))
           if (!hasClass && !hasPlanExtra && !hasActExtra) return false
         }
       }
@@ -1907,34 +1965,45 @@ const filteredRows = computed(() => {
     )
     .map(student => {
       const entry = getEntry(student.id)
-      const classDef = enableClass ? ctMap.get(entry.classType) || null : null
+      const planClassType = getPlanClassType(entry)
+      const actualClassType = getActualClassType(entry)
+      const planWithMeal = getPlanWithMeal(entry)
+      const actualWithMeal = getActualWithMeal(entry)
+      const planClassDef = enableClass ? ctMap.get(planClassType) || null : null
+      const actualClassDef = enableClass ? ctMap.get(actualClassType) || null : null
       const actualExtras = getActualExtraList(entry)
 
-      const planDayMap = buildEffectivePlanMap(entry, classDef, openSet, enableClass)
+      const planDayMap = buildEffectivePlanMap(entry, planClassType, planClassDef, openSet, enableClass)
       const actualDayMap = buildEffectiveActualMap(entry, openSet)
 
       const planCalc = calcPeriod(
-        classDef,
-        entry.withMeal,
+        planClassDef,
+        planWithMeal,
         planDayMap,
         entry.plannedExtraServices,
         calcOpts
       )
       const actualCalc = calcPeriod(
-        classDef,
-        entry.withMeal,
+        actualClassDef,
+        actualWithMeal,
         actualDayMap,
         actualExtras,
         calcOpts
       )
 
+      const activeClassDef = planMode ? planClassDef : actualClassDef
       return {
         student,
         entry,
-        classDef,
+        classDef: activeClassDef,
+        planClassDef,
+        actualClassDef,
+        activeClassDef,
+        activeClassType: planMode ? planClassType : actualClassType,
+        activeWithMeal: planMode ? planWithMeal : actualWithMeal,
         planCalc,
         actualCalc,
-        diff: actualCalc.total - planCalc.total,
+        diff: roundMoney(actualCalc.total - planCalc.total),
         effectiveDayMap: planMode ? planDayMap : actualDayMap,
         activeExtraList: planMode ? entry.plannedExtraServices || [] : actualExtras,
         activeCalc: planMode ? planCalc : actualCalc
@@ -1945,11 +2014,9 @@ const filteredRows = computed(() => {
 // ── 每日出席人數統計 ──
 const dailyPresentCounts = computed(() => {
   const counts = {}
-  const enableClass = showClassCol.value
   for (const row of filteredRows.value) {
-    const isMixed = enableClass && row.classDef?.billingMode === 'mixed'
     for (const [dayKey, status] of Object.entries(row.effectiveDayMap || {})) {
-      const attended = isMixed ? status === 'full' || status === 'half' : status === 'present'
+      const attended = status === 'present' || status === 'full' || status === 'half'
       if (attended) counts[dayKey] = (counts[dayKey] || 0) + 1
     }
   }
@@ -1969,19 +2036,19 @@ const feeTotals = computed(() => {
   let refundTotal = 0
   let extraChargeTotal = 0
   for (const r of filteredRows.value) {
-    planBaseFee += r.planCalc.baseFee
-    planExtraFee += r.planCalc.extraFee
-    planTotal += r.planCalc.total
-    actualTotal += r.actualCalc.total
-    if (r.diff < 0) refundTotal += Math.abs(r.diff)
-    else if (r.diff > 0) extraChargeTotal += r.diff
+    planBaseFee = roundMoney(planBaseFee + r.planCalc.baseFee)
+    planExtraFee = roundMoney(planExtraFee + r.planCalc.extraFee)
+    planTotal = roundMoney(planTotal + r.planCalc.total)
+    actualTotal = roundMoney(actualTotal + r.actualCalc.total)
+    if (r.diff < 0) refundTotal = roundMoney(refundTotal + Math.abs(r.diff))
+    else if (r.diff > 0) extraChargeTotal = roundMoney(extraChargeTotal + r.diff)
   }
   return {
     planBaseFee,
     planExtraFee,
     planTotal,
     actualTotal,
-    netDiff: actualTotal - planTotal,
+    netDiff: roundMoney(actualTotal - planTotal),
     refundTotal,
     extraChargeTotal
   }
@@ -2028,9 +2095,13 @@ function cellClass(status, dayObj) {
 
 // ── 每個學生獨立序列化儲存，避免快速連點造成請求亂序覆寫 ──
 const saveChains = new Map()
+let configSaveChain = Promise.resolve()
 
-function enqueueStudentSave(mk, studentId, entry) {
-  const snapshot = {
+function snapshotEntry(entry) {
+  return {
+    plannedClassType: entry.plannedClassType || '',
+    plannedWithMeal: Boolean(entry.plannedWithMeal),
+    classSynced: Boolean(entry.classSynced),
     classType: entry.classType || '',
     withMeal: Boolean(entry.withMeal),
     plannedExtraServices: (entry.plannedExtraServices || []).map(i => ({ id: i.id, qty: i.qty })),
@@ -2039,6 +2110,10 @@ function enqueueStudentSave(mk, studentId, entry) {
     extraServicesSynced: Boolean(entry.extraServicesSynced),
     records: { ...(entry.records || {}) }
   }
+}
+
+function enqueueStudentSave(mk, studentId, entry) {
+  const snapshot = snapshotEntry(entry)
   const key = `${mk}:${studentId}`
   const prev = saveChains.get(key) || Promise.resolve()
   const next = prev
@@ -2046,9 +2121,23 @@ function enqueueStudentSave(mk, studentId, entry) {
     .then(() => checkinService.upsertRecord(mk, studentId, snapshot))
     .catch(err => {
       console.error('[checkin] save failed:', err)
-      $q.notify({ message: '儲存失敗，請確認網路或資料表狀態', color: 'negative', icon: 'error' })
+      $q.notify({ message: '儲存失敗，正在重新同步資料', color: 'negative', icon: 'error' })
+      if (monthKey.value === mk) loadMonth(mk)
     })
   saveChains.set(key, next)
+}
+
+// 批次寫入前先等待相關學生的待存請求，並掛回 saveChains 避免亂序覆寫
+function enqueueBatchSave(mk, toUpsert) {
+  const snapshots = toUpsert.map(e => ({ studentId: e.studentId, ...snapshotEntry(e) }))
+  const keys = snapshots.map(e => `${mk}:${e.studentId}`)
+  const pending = keys.map(k => (saveChains.get(k) || Promise.resolve()).catch(() => {}))
+  const batchPromise = Promise.all(pending).then(() =>
+    checkinService.batchUpsertRecords(mk, snapshots)
+  )
+  const settled = batchPromise.catch(() => {})
+  for (const k of keys) saveChains.set(k, settled)
+  return batchPromise
 }
 
 function ensureLocalEntry(studentId) {
@@ -2060,9 +2149,11 @@ function ensureLocalEntry(studentId) {
 
 // ── 點擊日期格子 ──
 function toggleCell(studentId, day) {
+  if (loadingMonth.value) return
   const entry = ensureLocalEntry(studentId)
   const enableClass = showClassCol.value
-  const classDef = enableClass ? classTypeMap.value.get(entry.classType) : null
+  const activeCT = isPlanMode.value ? getPlanClassType(entry) : getActualClassType(entry)
+  const classDef = enableClass ? classTypeMap.value.get(activeCT) : null
   const isMixed = enableClass && classDef?.billingMode === 'mixed'
   const dayKey = String(day)
 
@@ -2074,15 +2165,21 @@ function toggleCell(studentId, day) {
       else if (cur === 'full') nextRecords[dayKey] = 'half'
       else if (cur === 'half') nextRecords[dayKey] = 'leave'
       else delete nextRecords[dayKey]
-    } else if (shouldDefaultPlanPresent(entry, classDef, enableClass)) {
-      // 預先計算預設出席：出席 → 請假 → 空白('none') → 出席(刪鍵回到預設)
+    } else if (shouldDefaultPlanPresent(activeCT, classDef, enableClass)) {
       const raw = nextRecords[dayKey]
       const eff = raw === undefined ? 'present' : raw === 'none' ? '' : raw
-      if (eff === 'present') nextRecords[dayKey] = 'absent'
-      else if (eff === 'absent') nextRecords[dayKey] = 'none'
-      else delete nextRecords[dayKey]
+      if (classDef?.billingMode === 'threshold') {
+        // 月費／超標按日班：僅 出席 ↔ 請假 兩段切換，避免設為空白不算請假卻照收全月費
+        if (eff === 'present') nextRecords[dayKey] = 'absent'
+        else delete nextRecords[dayKey]
+      } else {
+        // 其他班別：出席 → 請假 → 空白('none') → 出席(刪鍵回到預設)
+        if (eff === 'present') nextRecords[dayKey] = 'absent'
+        else if (eff === 'absent') nextRecords[dayKey] = 'none'
+        else delete nextRecords[dayKey]
+      }
     } else {
-      // 不上課班別：空白 → 出席 → 請假 → 空白
+      // 未設定／不上課班別：空白 → 出席 → 請假 → 空白
       const cur = nextRecords[dayKey] === 'none' ? '' : nextRecords[dayKey] || ''
       if (cur === '') nextRecords[dayKey] = 'present'
       else if (cur === 'present') nextRecords[dayKey] = 'absent'
@@ -2112,13 +2209,14 @@ function toggleCell(studentId, day) {
 // ── 每日欄全選狀態（計算目前列表可上課學生的出席狀態）──
 function getEligibleRows() {
   const enableClass = showClassCol.value
-  return filteredRows.value.filter(row => !(enableClass && row.entry.classType === 'none'))
+  return filteredRows.value.filter(
+    row => !(enableClass && (!row.activeClassType || row.activeClassType === 'none' || !row.activeClassDef))
+  )
 }
 
 function isRowAttendedOnDay(row, dayKey) {
   const status = (row.effectiveDayMap || {})[dayKey]
-  const isMixed = showClassCol.value && row.classDef?.billingMode === 'mixed'
-  return isMixed ? status === 'full' || status === 'half' : status === 'present'
+  return status === 'present' || status === 'full' || status === 'half'
 }
 
 const columnSelectStateMap = computed(() => {
@@ -2146,10 +2244,11 @@ function columnSelectState(day) {
 }
 
 async function toggleColumnAll(dayObj) {
-  if (dayObj.isHoliday) return
+  if (loadingMonth.value || dayObj.isHoliday) return
   const eligible = getEligibleRows()
   if (!eligible.length) return
 
+  const mk = monthKey.value
   const dayKey = String(dayObj.day)
   const enableClass = showClassCol.value
   const planMode = isPlanMode.value
@@ -2165,13 +2264,14 @@ async function toggleColumnAll(dayObj) {
   const toUpsert = []
 
   if (state === 'all') {
-    // 已全選 → 全部清空為空白
+    // 已全選 → 全部取消（threshold 班別在預先計算改設請假，避免不計請假卻收全月費）
     for (const row of eligible) {
       const entry = ensureLocalEntry(row.student.id)
-      const isMixed = enableClass && row.classDef?.billingMode === 'mixed'
+      const isMixed = enableClass && row.activeClassDef?.billingMode === 'mixed'
       if (planMode) {
         const next = { ...(entry.plannedRecords || {}) }
         if (isMixed) delete next[dayKey]
+        else if (row.activeClassDef?.billingMode === 'threshold') next[dayKey] = 'absent'
         else next[dayKey] = 'none'
         entry.plannedRecords = next
       } else {
@@ -2190,7 +2290,7 @@ async function toggleColumnAll(dayObj) {
 
     for (const row of targets) {
       const entry = ensureLocalEntry(row.student.id)
-      const isMixed = enableClass && row.classDef?.billingMode === 'mixed'
+      const isMixed = enableClass && row.activeClassDef?.billingMode === 'mixed'
       const cur = (row.effectiveDayMap || {})[dayKey]
       if (isRowAttendedOnDay(row, dayKey)) continue
 
@@ -2214,7 +2314,7 @@ async function toggleColumnAll(dayObj) {
 
   if (!toUpsert.length) return
   try {
-    await checkinService.batchUpsertRecords(monthKey.value, toUpsert)
+    await enqueueBatchSave(mk, toUpsert)
     const msg =
       state === 'all'
         ? `${selectedMonth.value}/${dayObj.day} 已取消全選（${toUpsert.length} 位）`
@@ -2229,23 +2329,64 @@ async function toggleColumnAll(dayObj) {
     })
   } catch (err) {
     console.error('[checkin] toggleColumnAll failed:', err)
-    $q.notify({ message: '批次更新失敗，請重試', color: 'negative', icon: 'error' })
+    $q.notify({ message: '批次更新失敗，正在重新同步資料', color: 'negative', icon: 'error' })
+    if (monthKey.value === mk) loadMonth(mk)
   }
 }
 
-// ── 切換班別 ──
+// ── 切換班別（預先計算／實際簽到獨立追蹤，並自動轉換混合班 ↔ 一般班格態）──
 function updateClassType(studentId, classType) {
+  if (loadingMonth.value) return
   const entry = ensureLocalEntry(studentId)
-  if (entry.classType === classType) return
-  entry.classType = classType
-  if (classType === 'none') entry.withMeal = false
+  const curCT = isPlanMode.value ? getPlanClassType(entry) : getActualClassType(entry)
+  if (curCT === classType) return
+
+  const prevMixed = classTypeMap.value.get(curCT)?.billingMode === 'mixed'
+  const nextMixed = classTypeMap.value.get(classType)?.billingMode === 'mixed'
+
+  if (isPlanMode.value) {
+    entry.plannedClassType = classType
+    if (classType === 'none' || !classType || nextMixed) entry.plannedWithMeal = false
+    if (prevMixed !== nextMixed) {
+      entry.plannedRecords = remapDayRecords(entry.plannedRecords, nextMixed)
+    }
+    if (!entry.classSynced) {
+      entry.classType = entry.plannedClassType
+      entry.withMeal = entry.plannedWithMeal
+      if (prevMixed !== nextMixed) {
+        entry.records = remapDayRecords(entry.records, nextMixed)
+      }
+    }
+  } else {
+    if (!entry.classSynced) {
+      entry.classType = entry.plannedClassType || ''
+      entry.withMeal = Boolean(entry.plannedWithMeal)
+      entry.classSynced = true
+    }
+    entry.classType = classType
+    if (classType === 'none' || !classType || nextMixed) entry.withMeal = false
+    if (prevMixed !== nextMixed) {
+      entry.records = remapDayRecords(entry.records, nextMixed)
+    }
+  }
   enqueueStudentSave(monthKey.value, studentId, entry)
 }
 
-// ── 切換用餐 ──
+// ── 切換用餐（預先計算／實際簽到獨立追蹤）──
 function toggleMeal(studentId) {
+  if (loadingMonth.value) return
   const entry = ensureLocalEntry(studentId)
-  entry.withMeal = !entry.withMeal
+  if (isPlanMode.value) {
+    entry.plannedWithMeal = !entry.plannedWithMeal
+    if (!entry.classSynced) entry.withMeal = entry.plannedWithMeal
+  } else {
+    if (!entry.classSynced) {
+      entry.classType = entry.plannedClassType || ''
+      entry.withMeal = Boolean(entry.plannedWithMeal)
+      entry.classSynced = true
+    }
+    entry.withMeal = !entry.withMeal
+  }
   enqueueStudentSave(monthKey.value, studentId, entry)
 }
 
@@ -2259,6 +2400,7 @@ function getExtraServiceQty(list, serviceId) {
 }
 
 function toggleStudentExtraService(studentId, serviceId, checked) {
+  if (loadingMonth.value) return
   const entry = ensureLocalEntry(studentId)
   if (isPlanMode.value) {
     const cur = [...(entry.plannedExtraServices || [])]
@@ -2289,8 +2431,9 @@ function toggleStudentExtraService(studentId, serviceId, checked) {
 }
 
 function updateStudentExtraServiceQty(studentId, serviceId, qty) {
+  if (loadingMonth.value) return
   const entry = ensureLocalEntry(studentId)
-  const nextQty = Math.max(1, Number.isFinite(qty) ? Math.floor(qty) : 1)
+  const nextQty = toPosInt(qty, 1)
   if (isPlanMode.value) {
     entry.plannedExtraServices = (entry.plannedExtraServices || []).map(i =>
       i.id === serviceId ? { ...i, qty: nextQty } : i
@@ -2314,18 +2457,24 @@ const importLeaveDiffs = ref([])
 const importingLeaves = ref(false)
 
 function openImportLeavesDialog() {
+  if (loadingMonth.value) return
   const diffs = []
   const openSet = openDaySet.value
   const enableClass = showClassCol.value
 
   for (const row of filteredRows.value) {
-    const isMixed = enableClass && row.classDef?.billingMode === 'mixed'
+    const isMixed = enableClass && row.actualClassDef?.billingMode === 'mixed'
     const leaveStatus = isMixed ? 'leave' : 'absent'
     const planned = row.entry.plannedRecords || {}
     const actual = row.entry.records || {}
 
     const days = Object.entries(planned)
-      .filter(([dayKey, st]) => openSet.has(dayKey) && st === leaveStatus && !actual[dayKey])
+      .filter(
+        ([dayKey, st]) =>
+          openSet.has(dayKey) &&
+          (st === 'absent' || st === 'leave') &&
+          (!actual[dayKey] || actual[dayKey] === 'none')
+      )
       .map(([dayKey]) => Number(dayKey))
       .sort((a, b) => a - b)
 
@@ -2348,6 +2497,8 @@ function openImportLeavesDialog() {
 }
 
 async function confirmImportLeaves() {
+  if (loadingMonth.value || importingLeaves.value) return
+  const mk = monthKey.value
   importingLeaves.value = true
   try {
     const toUpsert = []
@@ -2358,7 +2509,7 @@ async function confirmImportLeaves() {
       entry.records = next
       toUpsert.push({ studentId: d.studentId, ...entry })
     }
-    await checkinService.batchUpsertRecords(monthKey.value, toUpsert)
+    await enqueueBatchSave(mk, toUpsert)
     showImportLeavesDialog.value = false
     $q.notify({
       message: `已帶入 ${toUpsert.length} 位學生的預先請假記錄`,
@@ -2367,14 +2518,16 @@ async function confirmImportLeaves() {
     })
   } catch (err) {
     console.error('[checkin] confirmImportLeaves failed:', err)
-    $q.notify({ message: '帶入請假失敗', color: 'negative', icon: 'error' })
+    $q.notify({ message: '帶入請假失敗，正在重新同步資料', color: 'negative', icon: 'error' })
+    if (monthKey.value === mk) loadMonth(mk)
   } finally {
     importingLeaves.value = false
   }
 }
 
-// ── 點擊日期表頭：切換休假日 / 開放日 ──
-async function toggleHoliday(dayObj) {
+// ── 點擊日期表頭：切換休假日 / 開放日（序列化寫入）──
+function toggleHoliday(dayObj) {
+  if (loadingMonth.value) return
   const day = dayObj.day
   const mk = monthKey.value
   const prevCfg = {
@@ -2401,19 +2554,22 @@ async function toggleHoliday(dayObj) {
   }
   monthConfig.value = nextCfg
 
-  try {
-    await checkinService.saveMonthConfig(mk, nextCfg)
-    $q.notify({
-      message: `${selectedMonth.value}/${day} 已設為${dayObj.isHoliday ? '上課日（開放簽到）' : '休假日（鎖定）'}`,
-      color: dayObj.isHoliday ? 'positive' : 'grey-7',
-      icon: dayObj.isHoliday ? 'lock_open' : 'event_busy',
-      timeout: 1500
+  configSaveChain = configSaveChain
+    .catch(() => {})
+    .then(() => checkinService.saveMonthConfig(mk, nextCfg))
+    .then(() => {
+      $q.notify({
+        message: `${selectedMonth.value}/${day} 已設為${dayObj.isHoliday ? '上課日（開放簽到）' : '休假日（鎖定）'}`,
+        color: dayObj.isHoliday ? 'positive' : 'grey-7',
+        icon: dayObj.isHoliday ? 'lock_open' : 'event_busy',
+        timeout: 1500
+      })
     })
-  } catch (err) {
-    console.error('[checkin] saveMonthConfig failed:', err)
-    monthConfig.value = prevCfg
-    $q.notify({ message: '更新休假日失敗', color: 'negative', icon: 'error' })
-  }
+    .catch(err => {
+      console.error('[checkin] saveMonthConfig failed:', err)
+      if (monthKey.value === mk) monthConfig.value = prevCfg
+      $q.notify({ message: '更新休假日失敗', color: 'negative', icon: 'error' })
+    })
 }
 
 // ── 月份設定 Dialog ──
@@ -2522,12 +2678,12 @@ async function saveSettingsDialog() {
       name: (ct.name || '').trim(),
       color: ct.color || 'primary',
       billingMode: ct.billingMode || 'monthly',
-      flat: Math.max(0, Number(ct.flat || 0)),
-      flatMeal: Math.max(0, Number(ct.flatMeal || 0)),
-      daily: Math.max(0, Number(ct.daily || 0)),
-      dailyMeal: Math.max(0, Number(ct.dailyMeal || 0)),
-      fullDaily: Math.max(0, Number(ct.fullDaily || 0)),
-      halfDaily: Math.max(0, Number(ct.halfDaily || 0))
+      flat: toNonNegNum(ct.flat, 0),
+      flatMeal: toNonNegNum(ct.flatMeal, 0),
+      daily: toNonNegNum(ct.daily, 0),
+      dailyMeal: toNonNegNum(ct.dailyMeal, 0),
+      fullDaily: toNonNegNum(ct.fullDaily, 0),
+      halfDaily: toNonNegNum(ct.halfDaily, 0)
     }))
     .filter(ct => ct.name)
 
@@ -2541,13 +2697,13 @@ async function saveSettingsDialog() {
     .map(svc => ({
       id: svc.id,
       name: (svc.name || '').trim(),
-      amount: Math.max(0, Number(svc.amount || 0)),
+      amount: toNonNegNum(svc.amount, 0),
       multiPerson: Boolean(svc.multiPerson)
     }))
     .filter(svc => svc.name)
 
   const cleanMealFee = {
-    amount: Math.max(0, Number(settingsDraft.value.mealFee?.amount || 0)),
+    amount: toNonNegNum(settingsDraft.value.mealFee?.amount, 0),
     billingType: settingsDraft.value.mealFee?.billingType === 'daily' ? 'daily' : 'monthly'
   }
 
@@ -2556,7 +2712,7 @@ async function saveSettingsDialog() {
     enableClass: isVac,
     enableMeal: isVac,
     enableBilling: isVac,
-    absentThreshold: Math.max(0, Number(settingsDraft.value.absentThreshold ?? 7)),
+    absentThreshold: toNonNegNum(settingsDraft.value.absentThreshold, 7),
     classTypes: cleanClasses,
     mealFee: cleanMealFee,
     extraServices: cleanServices
@@ -2594,12 +2750,12 @@ function exportExcel() {
       姓名: `${row.student.name}${statusSuffix}`
     }
     if (showSchoolCol) item['學校'] = row.student.school || '未分校'
-    if (includeClass) item['班別'] = row.entry.classType ? classLabel(row.entry.classType) : ''
+    if (includeClass) item['班別'] = row.activeClassType ? classLabel(row.activeClassType) : ''
     if (includeMeal) {
       item['用餐'] =
-        includeClass && (row.entry.classType === 'none' || row.classDef?.billingMode === 'mixed')
+        includeClass && (!row.activeClassType || row.activeClassType === 'none' || !row.activeClassDef || row.activeClassDef.billingMode === 'mixed')
           ? ''
-          : row.entry.withMeal
+          : row.activeWithMeal
             ? '含用餐'
             : '不含用餐'
     }
@@ -2628,6 +2784,10 @@ function exportExcel() {
       }
     }
     item['出席天數'] = row.activeCalc.presentCount
+    if (hasMixedClass.value) {
+      item['全天數'] = row.activeClassDef?.billingMode === 'mixed' ? row.activeCalc.fullCount : ''
+      item['半天數'] = row.activeClassDef?.billingMode === 'mixed' ? row.activeCalc.halfCount : ''
+    }
     item['請假天數'] = row.activeCalc.absentCount
     if (showFeeCols) {
       if (planMode) {
@@ -2651,6 +2811,7 @@ function exportExcel() {
     ...(showAddonsCol ? [{ wch: 16 }] : []),
     ...days.map(() => ({ wch: 5.5 })),
     { wch: 9 },
+    ...(hasMixedClass.value ? [{ wch: 8 }, { wch: 8 }] : []),
     { wch: 9 },
     ...(showFeeCols ? (planMode ? [{ wch: 10 }] : [{ wch: 10 }, { wch: 10 }, { wch: 14 }]) : [])
   ]
@@ -2661,8 +2822,11 @@ function exportExcel() {
   XLSX.writeFile(wb, `簽到系統_${modeTag}_${monthKey.value}_${tabLabel}.xlsx`)
 }
 
-// ── 載入月份資料 ──
+// ── 載入月份資料（含過期回應防呆）──
+let loadSeq = 0
+
 async function loadMonth(mk) {
+  const seq = ++loadSeq
   loadingMonth.value = true
   dbMissingError.value = false
   try {
@@ -2670,9 +2834,11 @@ async function loadMonth(mk) {
       checkinService.getMonthConfig(mk),
       checkinService.getRecords(mk)
     ])
+    if (seq !== loadSeq || mk !== monthKey.value) return
     monthConfig.value = cfg
     recordsMap.value = recs
   } catch (err) {
+    if (seq !== loadSeq || mk !== monthKey.value) return
     console.error('[checkin] loadMonth failed:', err)
     monthConfig.value = emptyMonthConfig()
     recordsMap.value = {}
@@ -2686,11 +2852,17 @@ async function loadMonth(mk) {
       $q.notify({ message: '載入簽到資料失敗', color: 'negative', icon: 'error' })
     }
   } finally {
-    loadingMonth.value = false
+    if (seq === loadSeq) loadingMonth.value = false
   }
 }
 
 watch(monthKey, loadMonth)
+
+// 在預先計算／實際簽到間切換路由時等待待存完成後重抓最新資料
+watch(isPlanMode, async () => {
+  await Promise.all([...saveChains.values()].map(p => p.catch(() => {})))
+  await loadMonth(monthKey.value)
+})
 
 onMounted(async () => {
   try {

@@ -1,3 +1,5 @@
+import { roundMoney } from './money'
+
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 function formatDate(dateStr) {
@@ -37,8 +39,9 @@ export function buildExpenseMessage({
   } else {
     let familyTotal = 0
     for (const kid of kids) {
-      familyTotal += kid.total
-      lines.push(`${kid.name} ${dayLabel}餐費 $${kid.total}`)
+      const kidTotal = roundMoney(kid.total)
+      familyTotal = roundMoney(familyTotal + kidTotal)
+      lines.push(`${kid.name} ${dayLabel}餐費 $${kidTotal}`)
       for (const order of kid.orders) {
         const items = order.items
           .map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName)
@@ -53,17 +56,17 @@ export function buildExpenseMessage({
     const note = d.note ? `（${d.note}）` : ''
     const who = d.studentName ? `${d.studentName} ` : ''
     const prefix = isToday ? `${who}今日扣款` : `${who}${dayLabel} 扣款`
-    lines.push(`${prefix} -$${Math.abs(d.amount)}${note}`)
+    lines.push(`${prefix} -$${roundMoney(Math.abs(d.amount))}${note}`)
   }
 
   for (const t of topups) {
     const note = t.note ? `（${t.note}）` : ''
-    lines.push(`${dayLabel}儲值 +$${t.amount}${note}`)
+    lines.push(`${dayLabel}儲值 +$${roundMoney(t.amount)}${note}`)
   }
 
   for (const r of refunds) {
     const note = r.note ? `（${r.note}）` : ''
-    lines.push(`${dayLabel}退費 -$${Math.abs(r.amount)}${note}`)
+    lines.push(`${dayLabel}退費 -$${roundMoney(Math.abs(r.amount))}${note}`)
   }
 
   for (const prev of previousDays) {
@@ -71,8 +74,9 @@ export function buildExpenseMessage({
     if (prev.kids?.length) {
       let prevTotal = 0
       for (const kid of prev.kids) {
-        prevTotal += kid.total
-        lines.push(`${kid.name} ${prevLabel} 餐費 $${kid.total}`)
+        const kidTotal = roundMoney(kid.total)
+        prevTotal = roundMoney(prevTotal + kidTotal)
+        lines.push(`${kid.name} ${prevLabel} 餐費 $${kidTotal}`)
         for (const order of kid.orders) {
           const items = order.items
             .map(i => i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName)
@@ -85,20 +89,20 @@ export function buildExpenseMessage({
     for (const d of prev.extraDeducts || []) {
       const note = d.note ? `（${d.note}）` : ''
       const who = d.studentName ? `${d.studentName} ` : ''
-      lines.push(`${who}${prevLabel} 扣款 -$${Math.abs(d.amount)}${note}`)
+      lines.push(`${who}${prevLabel} 扣款 -$${roundMoney(Math.abs(d.amount))}${note}`)
     }
     for (const t of prev.topups || []) {
       const note = t.note ? `（${t.note}）` : ''
-      lines.push(`${prevLabel} 儲值 +$${t.amount}${note}`)
+      lines.push(`${prevLabel} 儲值 +$${roundMoney(t.amount)}${note}`)
     }
     for (const r of prev.refunds || []) {
       const note = r.note ? `（${r.note}）` : ''
-      lines.push(`${prevLabel} 退費 -$${Math.abs(r.amount)}${note}`)
+      lines.push(`${prevLabel} 退費 -$${roundMoney(Math.abs(r.amount))}${note}`)
     }
   }
 
   const balanceLabel = isToday ? '目前帳戶餘額' : `截至 ${formatDate(date)} 帳戶餘額`
-  lines.push(`${balanceLabel} $${balance}。`)
+  lines.push(`${balanceLabel} $${roundMoney(balance)}。`)
   return lines.join('\n')
 }
 
@@ -122,7 +126,7 @@ export function buildRestaurantOrderMessage({ date, itemSummary, portions, total
     const itemLabel = item.qty > 1 ? `${item.name}（×${item.qty}）` : item.name
     lines.push(`・${itemLabel} × ${item.count} 份`)
   }
-  lines.push(`共 ${portions} 份，總金額 $${total}`)
+  lines.push(`共 ${portions} 份，總金額 $${roundMoney(total)}`)
   lines.push('再麻煩您了，謝謝！')
   return lines.join('\n')
 }

@@ -442,6 +442,7 @@ import { orderService } from '../services/orderService'
 import { broadcastService } from '../services/broadcastService'
 import { localDate } from '../lib/datetime'
 import { buildExpenseMessage } from '../lib/messageBuilder'
+import { roundMoney } from '../lib/money'
 
 const $q = useQuasar()
 
@@ -769,17 +770,20 @@ const dateDeductsByParent = computed(() => {
   return map
 })
 
-// 找出沒有對應現存訂單的扣款（例如訂單已被刪除但分類帳仍留有扣款紀錄）
-function findUncoveredDeducts(deductTxs, ordersList) {
+// 將扣款交易與現存訂單 1 對 1 配對：
+// - matchedOrders: 對應到本次扣款的訂單（避免同日補登第二筆時把已通知的第一筆重算）
+// - extraDeducts: 無對應訂單的扣款，或部分刪品項後「原扣款大於現存訂單金額」的差額
+function matchDeductsWithOrders(deductTxs, ordersList) {
   const remainingOrders = [...ordersList]
-  const uncovered = []
+  const matchedOrders = []
+  const extraDeducts = []
   for (const dtx of deductTxs) {
     const note = dtx.note || ''
-    const absAmt = Math.abs(dtx.amount)
+    const absAmt = roundMoney(Math.abs(dtx.amount))
     const sameStudent = o => (o.studentId || null) === (dtx.studentId || null)
 
     let idx = remainingOrders.findIndex(
-      o => sameStudent(o) && o.restaurantName && note.startsWith(`${o.restaurantName} -`) && o.total === absAmt
+      o => sameStudent(o) && o.restaurantName && note.startsWith(`${o.restaurantName} -`) && roundMoney(o.total) === absAmt
     )
     if (idx === -1) {
       idx = remainingOrders.findIndex(
@@ -787,20 +791,29 @@ function findUncoveredDeducts(deductTxs, ordersList) {
       )
     }
     if (idx === -1) {
-      idx = remainingOrders.findIndex(o => sameStudent(o) && o.total === absAmt)
+      idx = remainingOrders.findIndex(o => sameStudent(o) && roundMoney(o.total) === absAmt)
     }
 
     if (idx !== -1) {
-      remainingOrders.splice(idx, 1)
+      const [order] = remainingOrders.splice(idx, 1)
+      matchedOrders.push(order)
+      const diff = roundMoney(absAmt - roundMoney(order.total))
+      if (diff > 0) {
+        extraDeducts.push({
+          amount: -diff,
+          note: order.restaurantName ? `${order.restaurantName} - 已刪品項原扣款` : '已刪品項原扣款',
+          studentName: dtx.studentId ? (studentById.value[dtx.studentId]?.name || '') : ''
+        })
+      }
     } else {
-      uncovered.push({
+      extraDeducts.push({
         amount: dtx.amount,
         note,
         studentName: dtx.studentId ? (studentById.value[dtx.studentId]?.name || '') : ''
       })
     }
   }
-  return uncovered
+  return { matchedOrders, extraDeducts }
 }
 
 // 依訂單清單整理家長名下孩子（含已封存／已刪除學生）的餐點彙總
@@ -811,7 +824,7 @@ function buildKidsFromOrders(parentId, ordersList) {
     seenStudentIds.add(kid.id)
     const kidOrders = ordersList.filter(o => o.studentId === kid.id)
     if (kidOrders.length) {
-      kids.push({ name: kid.name, total: kidOrders.reduce((s, o) => s + o.total, 0), orders: kidOrders })
+      kids.push({ name: kid.name, total: roundMoney(kidOrders.reduce((s, o) => s + Number(o.total || 0), 0)), orders: kidOrders })
     }
   }
   // 補齊已封存或已刪除學生的歷史訂單
@@ -823,7 +836,7 @@ function buildKidsFromOrders(parentId, ordersList) {
     if (!extraByKey.has(k)) extraByKey.set(k, { name: o.studentName || '(已刪除學生)', total: 0, orders: [] })
     const entry = extraByKey.get(k)
     entry.orders.push(o)
-    entry.total += o.total
+    entry.total = roundMoney(entry.total + Number(o.total || 0))
   }
   kids.push(...extraByKey.values())
   return kids
@@ -851,17 +864,14 @@ function buildPreviousDays(parentId) {
     let kids = []
     let extraDeducts = []
     if (deductTxs.length) {
-      const unnotifiedStudentIds = new Set(deductTxs.map(t => t.studentId).filter(Boolean))
-      const hasNoStudentDeduct = deductTxs.some(t => !t.studentId)
-      const matchingOrders = prevUnnotifiedOrders.value.filter(o => {
+      const candidateOrders = prevUnnotifiedOrders.value.filter(o => {
         if (o.isStaff || o.date !== date) return false
         const pid = o.parentId || (o.studentId ? studentById.value[o.studentId]?.parentId : null)
-        if (pid !== parentId) return false
-        if (o.studentId && unnotifiedStudentIds.has(o.studentId)) return true
-        return hasNoStudentDeduct && !o.studentId
+        return pid === parentId
       })
-      kids = buildKidsFromOrders(parentId, matchingOrders)
-      extraDeducts = findUncoveredDeducts(deductTxs, matchingOrders)
+      const matched = matchDeductsWithOrders(deductTxs, candidateOrders)
+      kids = buildKidsFromOrders(parentId, matched.matchedOrders)
+      extraDeducts = matched.extraDeducts
     }
 
     days.push({ date, kids, extraDeducts, topups, refunds })
@@ -893,7 +903,7 @@ function buildExpenseMsg(parent, displayName = parent.name) {
     return pid === parent.id
   })
   const kids = buildKidsFromOrders(parent.id, parentDateOrders)
-  const extraDeducts = findUncoveredDeducts(dateDeductsByParent.value[parent.id] || [], parentDateOrders)
+  const { extraDeducts } = matchDeductsWithOrders(dateDeductsByParent.value[parent.id] || [], parentDateOrders)
   const topups = dateTopupsByParent.value[parent.id] || []
   const refunds = dateRefundsByParent.value[parent.id] || []
   const previousDays = buildPreviousDays(parent.id)

@@ -1,16 +1,22 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
+
+const numOrNull = v => (v === null || v === undefined || v === '' ? null : Number(v))
 
 // ── 費率 mapper ──
 const rateToApp = r => ({
-  absentThreshold: r.absent_threshold,
-  fullFlat: Number(r.full_flat),       fullFlatMeal: Number(r.full_flat_meal),
-  fullDaily: Number(r.full_daily),     fullMealDaily: Number(r.full_meal_daily),
-  halfFlat: Number(r.half_flat),       halfFlatMeal: Number(r.half_flat_meal),
-  halfDaily: Number(r.half_daily),     halfMealDaily: Number(r.half_meal_daily),
+  absentThreshold: r.absent_threshold == null ? 7 : Number(r.absent_threshold),
+  fullFlat: numOrNull(r.full_flat),             fullFlatMeal: numOrNull(r.full_flat_meal),
+  fullDaily: numOrNull(r.full_daily),           fullMealDaily: numOrNull(r.full_meal_daily),
+  halfFlat: numOrNull(r.half_flat),             halfFlatMeal: numOrNull(r.half_flat_meal),
+  halfDaily: numOrNull(r.half_daily),           halfMealDaily: numOrNull(r.half_meal_daily),
   mixedFullDaily: Number(r.mixed_full_daily || 0),
   mixedHalfDaily: Number(r.mixed_half_daily || 0),
-  extraActivities: r.extra_activities || []
+  extraActivities: (r.extra_activities || []).map(ea => ({
+    ...ea,
+    amount: Number(ea.amount || 0),
+    multiPerson: Boolean(ea.multiPerson)
+  }))
 })
 
 const rateToDb = (monthKey, v) => ({
@@ -70,9 +76,11 @@ export const tuitionService = {
       const all = await api.get('tuitionEnrollments')
       return all[monthKey] || null
     }
-    const { data, error } = await supabase.from('tuition_enrollments').select('*')
-      .eq('month_key', monthKey)
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('tuition_enrollments').select('*')
+        .eq('month_key', monthKey)
+        .order('student_id', { ascending: true })
+    )
     if (!data.length) return null   // null = 此月份尚未建立名單
     const map = {}
     for (const r of data) map[r.student_id] = { classType: r.class_type, withMeal: r.with_meal, extraActivities: r.extra_activities || [] }
@@ -85,12 +93,13 @@ export const tuitionService = {
       await api.mutate('tuitionEnrollments', data => { data[monthKey] = { ...students } })
       return
     }
-    await supabase.from('tuition_enrollments').delete().eq('month_key', monthKey)
     const rows = Object.entries(students).map(([sid, s]) => ({
       month_key: monthKey, student_id: sid, class_type: s.classType, with_meal: s.withMeal, extra_activities: s.extraActivities || []
     }))
     if (rows.length) {
-      const { error } = await supabase.from('tuition_enrollments').insert(rows)
+      const { error } = await supabase
+        .from('tuition_enrollments')
+        .upsert(rows, { onConflict: 'month_key,student_id' })
       if (error) throw error
     }
   },
@@ -150,27 +159,35 @@ export const tuitionService = {
       const all = await api.get('tuitionAttendance')
       return all[monthKey] || {}
     }
-    const { data, error } = await supabase.from('tuition_attendance').select('*')
-      .eq('month_key', monthKey)
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('tuition_attendance').select('*')
+        .eq('month_key', monthKey)
+        .order('student_id', { ascending: true })
+    )
     const map = {}
     for (const r of data) map[r.student_id] = attRowToApp(r)
     return map
   },
 
-  async updateAttendance(monthKey, studentId, key, value) {
+  async saveAttendance(monthKey, studentId, fields) {
     if (isDemoMode) {
       await api.mutate('tuitionAttendance', data => {
         if (!data[monthKey]) data[monthKey] = {}
-        if (!data[monthKey][studentId]) data[monthKey][studentId] = { totalDays: 22, absentDays: 0 }
-        data[monthKey][studentId][key] = value
+        const cur = data[monthKey][studentId] || { totalDays: 22, absentDays: 0 }
+        data[monthKey][studentId] = { ...cur, ...fields }
       })
       return
     }
-    const col = attKeyToCol[key]
-    // upsert 避免 3 concurrent calls（calendar + totalDays + absentDays）同時搶 INSERT 產生 PK 衝突
+    const row = { month_key: monthKey, student_id: studentId }
+    for (const [k, v] of Object.entries(fields)) {
+      if (attKeyToCol[k]) row[attKeyToCol[k]] = v
+    }
     const { error } = await supabase.from('tuition_attendance')
-      .upsert({ month_key: monthKey, student_id: studentId, [col]: value }, { onConflict: 'month_key,student_id' })
+      .upsert(row, { onConflict: 'month_key,student_id' })
     if (error) throw error
+  },
+
+  async updateAttendance(monthKey, studentId, key, value) {
+    return this.saveAttendance(monthKey, studentId, { [key]: value })
   }
 }

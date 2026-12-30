@@ -203,12 +203,13 @@ create table tuition_attendance (
 
 -- 實際簽到記錄（月底結算用）。
 create table attendance_logs (
-  month_key        text not null,
-  student_id       text not null references students(id) on delete cascade,
-  total_days       int not null default 0,
-  absent_days      int not null default 0,
-  calendar         jsonb,
-  extra_activities jsonb not null default '[]', -- 實際參加的附加活動 ID 陣列
+  month_key               text not null,
+  student_id              text not null references students(id) on delete cascade,
+  total_days              int not null default 0,
+  absent_days             int not null default 0,
+  calendar                jsonb,
+  extra_activities        jsonb not null default '[]', -- 實際參加的附加活動 ID 陣列
+  extra_activities_synced boolean not null default false, -- false 表示先跟隨預先報名
   primary key (month_key, student_id)
 );
 
@@ -230,8 +231,11 @@ create table checkin_months (
 create table checkin_records (
   month_key              text not null,
   student_id             text not null references students(id) on delete cascade,
-  class_type             text not null default '',      -- 對應 checkin_months.class_types[].id
-  with_meal              boolean not null default false,
+  planned_class_type     text not null default '',      -- 預先計算班別
+  planned_with_meal      boolean not null default false,-- 預先計算是否含用餐
+  class_synced           boolean not null default false,-- false 表示實際班別／用餐跟隨預先計算
+  class_type             text not null default '',      -- 對應 checkin_months.class_types[].id（實際）
+  with_meal              boolean not null default false,-- 實際是否含用餐
   planned_extra_services jsonb not null default '[]',   -- 預先報名的附加活動 [{ id, qty }]
   planned_records        jsonb not null default '{}',   -- 預先計算排程
   extra_services         jsonb not null default '[]',   -- 實際參加的附加活動 [{ id, qty }]
@@ -308,9 +312,11 @@ returns text
 language plpgsql
 as $$
 declare
-  new_id        text := coalesce(payload->>'id', gen_random_uuid()::text);
-  item          jsonb;
-  computed_total numeric := 0;
+  new_id         text := coalesce(payload->>'id', gen_random_uuid()::text);
+  item           jsonb;
+  v_price        numeric(10,2);
+  v_qty          int;
+  computed_total numeric(10,2) := 0;
 begin
   insert into orders (id, batch_id, date, datetime, restaurant_id, restaurant_name,
                       student_id, student_name, grade, parent_id,
@@ -333,16 +339,18 @@ begin
 
   for item in select * from jsonb_array_elements(payload->'items')
   loop
+    v_price := greatest(0, (item->>'price')::numeric(10,2));
+    v_qty   := greatest(1, coalesce((item->>'qty')::int, 1));
     insert into order_items (id, order_id, menu_item_id, menu_item_name, price, qty)
     values (
       coalesce(item->>'itemId', gen_random_uuid()::text),
       new_id,
       item->>'menuItemId',
       item->>'menuItemName',
-      (item->>'price')::numeric,
-      coalesce((item->>'qty')::int, 1)
+      v_price,
+      v_qty
     );
-    computed_total := computed_total + (item->>'price')::numeric * coalesce((item->>'qty')::int, 1);
+    computed_total := computed_total + v_price * v_qty;
   end loop;
 
   update orders set total = computed_total where id = new_id;

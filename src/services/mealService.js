@@ -1,6 +1,7 @@
 import { api } from '../lib/api'
 import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 import { localDateTime, fmtDT } from '../lib/datetime'
+import { roundMoney } from '../lib/money'
 
 function now() {
   return localDateTime()
@@ -55,12 +56,12 @@ export const mealService = {
   async getBalance(parentId) {
     if (isDemoMode) {
       const txs = await api.get('mealTransactions', { parentId })
-      return txs.reduce((sum, t) => sum + t.amount, 0)
+      return roundMoney(txs.reduce((sum, t) => sum + Number(t.amount || 0), 0))
     }
     const { data, error } = await supabase.from('parent_balances').select('balance')
       .eq('parent_id', parentId).maybeSingle()
     if (error) throw error
-    return data ? Number(data.balance) : 0
+    return data ? roundMoney(Number(data.balance)) : 0
   },
 
   // 回傳 { parentId: balance } map
@@ -68,14 +69,14 @@ export const mealService = {
     if (isDemoMode) {
       const txs = await api.get('mealTransactions')
       const map = {}
-      for (const t of txs) map[t.parentId] = (map[t.parentId] || 0) + t.amount
+      for (const t of txs) map[t.parentId] = roundMoney((map[t.parentId] || 0) + Number(t.amount || 0))
       return map
     }
     const data = await fetchAllRows(() =>
       supabase.from('parent_balances').select('*').order('parent_id', { ascending: true })
     )
     const map = {}
-    for (const r of data) map[r.parent_id] = Number(r.balance)
+    for (const r of data) map[r.parent_id] = roundMoney(Number(r.balance))
     return map
   },
 
@@ -86,7 +87,7 @@ export const mealService = {
       const map = {}
       for (const t of txs) {
         if ((t.date || t.datetime?.slice(0, 10)) <= date) {
-          map[t.parentId] = (map[t.parentId] || 0) + t.amount
+          map[t.parentId] = roundMoney((map[t.parentId] || 0) + Number(t.amount || 0))
         }
       }
       return map
@@ -98,23 +99,24 @@ export const mealService = {
         .order('id', { ascending: true })
     )
     const map = {}
-    for (const r of data) map[r.parent_id] = (map[r.parent_id] || 0) + Number(r.amount)
+    for (const r of data) map[r.parent_id] = roundMoney((map[r.parent_id] || 0) + Number(r.amount))
     return map
   },
 
   async topup(parentId, amount, note) {
     const dt = now()
+    const cleanAmt = roundMoney(Math.abs(Number(amount)))
     if (isDemoMode) {
       return api.post('mealTransactions', {
         parentId, type: 'topup',
-        amount: Math.abs(amount), note,
+        amount: cleanAmt, note,
         date: dt.slice(0, 10), datetime: dt,
         notifiedAt: null
       })
     }
     const { data, error } = await supabase.from('meal_transactions').insert({
       parent_id: parentId, type: 'topup',
-      amount: Math.abs(amount), note,
+      amount: cleanAmt, note,
       date: dt.slice(0, 10), datetime: dt
     }).select().single()
     if (error) throw error
@@ -126,7 +128,7 @@ export const mealService = {
     const dt = now()
     const row = {
       type: 'refund',
-      amount: -Math.abs(amount), note,
+      amount: -roundMoney(Math.abs(Number(amount))), note,
       date: dt.slice(0, 10), datetime: dt
     }
     if (isDemoMode) {
@@ -140,10 +142,11 @@ export const mealService = {
 
   async deduct(parentId, studentId, amount, note, date) {
     const dt = now()
+    const cleanAmt = -roundMoney(Math.abs(Number(amount)))
     if (isDemoMode) {
       return api.post('mealTransactions', {
         parentId, studentId, type: 'deduct',
-        amount: -Math.abs(amount), note,
+        amount: cleanAmt, note,
         date: date || dt.slice(0, 10),
         datetime: date ? `${date} ${dt.slice(11)}` : dt,
         notifiedAt: null
@@ -151,7 +154,7 @@ export const mealService = {
     }
     const { data, error } = await supabase.from('meal_transactions').insert({
       parent_id: parentId, student_id: studentId, type: 'deduct',
-      amount: -Math.abs(amount), note,
+      amount: cleanAmt, note,
       date: date || dt.slice(0, 10),
       datetime: date ? `${date} ${dt.slice(11)}` : dt
     }).select().single()

@@ -144,7 +144,26 @@ export const parentService = {
   },
 
   async permanentDelete(id) {
-    if (isDemoMode) return api.remove('parents', id)
+    if (isDemoMode) {
+      await api.mutate('mealTransactions', list => {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].parentId === id) list.splice(i, 1)
+        }
+      })
+      await api.mutate('students', list => {
+        for (const s of list) {
+          if (s.parentId === id) s.parentId = null
+        }
+      })
+      for (const storeName of ['orders', 'todayOrders']) {
+        await api.mutate(storeName, list => {
+          for (const o of list) {
+            if (o.parentId === id) o.parentId = null
+          }
+        })
+      }
+      return api.remove('parents', id)
+    }
     // meal_transactions.parent_id NOT NULL 無法 SET NULL，必須先刪
     // students.parent_id / orders.parent_id 已設 ON DELETE SET NULL，DB 自動處理
     const { error: txErr } = await supabase.from('meal_transactions').delete().eq('parent_id', id)

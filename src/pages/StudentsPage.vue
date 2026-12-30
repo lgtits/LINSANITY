@@ -186,6 +186,7 @@
               icon="savings"
               label="儲值"
               class="card-action-btn card-action-btn--primary"
+              :disable="!s.parentId"
               @click="openTopup(s)"
             />
             <q-btn
@@ -276,9 +277,10 @@
                 size="sm"
                 icon="savings"
                 class="row-icon-btn row-icon-btn--accent"
+                :disable="!props.row.parentId"
                 @click="openTopup(props.row)"
               >
-                <q-tooltip>儲值</q-tooltip>
+                <q-tooltip>{{ props.row.parentId ? '儲值' : '請先指定家長' }}</q-tooltip>
               </q-btn>
               <q-btn
                 flat
@@ -1120,6 +1122,10 @@ const topupNote = ref('')
 const topupSaving = ref(false)
 
 function openTopup(student) {
+  if (!student?.parentId) {
+    $q.notify({ message: '此學生尚未指定家長，請先編輯學生綁定家長後再儲值', color: 'warning', icon: 'warning' })
+    return
+  }
   topupTarget.value = student
   topupAmount.value = 200
   topupNote.value = ''
@@ -1127,7 +1133,7 @@ function openTopup(student) {
 }
 
 async function doTopup() {
-  if (topupSaving.value) return
+  if (topupSaving.value || !topupTarget.value?.parentId) return
   topupSaving.value = true
   try {
     await mealService.topup(

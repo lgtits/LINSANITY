@@ -142,6 +142,7 @@
         </q-card-section>
 
         <q-card-section style="max-height: 70vh; overflow-y: auto">
+          <q-form ref="rateFormRef">
             <q-input v-if="!isEdit" v-model="form.monthKey" label="月份 *" outlined dense
               placeholder="如：2026-07"
               hint="格式：YYYY-MM"
@@ -262,6 +263,7 @@
                 <q-btn flat round dense icon="delete" color="negative" size="sm" @click="removeActivity(idx)" />
               </div>
             </div>
+          </q-form>
         </q-card-section>
 
         <q-card-actions align="right" class="q-pa-md">
@@ -303,6 +305,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { tuitionService } from '../services/tuitionService'
 import { attendanceService } from '../services/attendanceService'
+import { toNonNegNum } from '../lib/money'
 
 const $q = useQuasar()
 const loading = ref(true)
@@ -365,6 +368,7 @@ onMounted(async () => {
 
 // ── 新增/編輯 ──
 const showDialog = ref(false)
+const rateFormRef = ref(null)
 const isEdit = ref(false)
 const editingMonthKey = ref('')
 const form = ref(defaultForm())
@@ -421,6 +425,13 @@ function removeActivity(idx) {
 }
 
 async function save() {
+  if (rateFormRef.value) {
+    const valid = await rateFormRef.value.validate()
+    if (!valid) {
+      $q.notify({ message: '請檢查並填寫正確的費率數值', color: 'warning', icon: 'warning' })
+      return
+    }
+  }
   if (!isEdit.value && !/^\d{4}-\d{2}$/.test(form.value.monthKey)) {
     $q.notify({ message: '請填寫正確的月份格式（YYYY-MM）', color: 'negative', icon: 'error' })
     return
@@ -430,28 +441,52 @@ async function save() {
     $q.notify({ message: `${mk} 費率已存在，請使用編輯功能修改`, color: 'warning', icon: 'warning' })
     return
   }
+  const requiredPositive = [
+    ['fullFlat', '全天月費（不含餐）'],
+    ['fullFlatMeal', '全天月費（含用餐）'],
+    ['fullDaily', '全天按日（不含餐）'],
+    ['fullMealDaily', '全天按日（含用餐）'],
+    ['halfFlat', '半天月費（不含餐）'],
+    ['halfFlatMeal', '半天月費（含用餐）'],
+    ['halfDaily', '半天按日（不含餐）'],
+    ['halfMealDaily', '半天按日（含用餐）']
+  ]
+  for (const [k, label] of requiredPositive) {
+    const val = Number(form.value[k])
+    if (form.value[k] === '' || form.value[k] == null || !Number.isFinite(val) || val <= 0) {
+      $q.notify({ message: `請輸入正確的「${label}」金額`, color: 'warning', icon: 'warning' })
+      return
+    }
+  }
+
   const rateData = {
-    absentThreshold: form.value.absentThreshold,
-    fullFlat: form.value.fullFlat,         fullFlatMeal: form.value.fullFlatMeal,
-    fullDaily: form.value.fullDaily,       fullMealDaily: form.value.fullMealDaily,
-    halfFlat: form.value.halfFlat,         halfFlatMeal: form.value.halfFlatMeal,
-    halfDaily: form.value.halfDaily,       halfMealDaily: form.value.halfMealDaily,
-    mixedFullDaily: form.value.mixedFullDaily,
-    mixedHalfDaily: form.value.mixedHalfDaily,
-    extraActivities: form.value.extraActivities.filter(ea => ea.name && ea.amount > 0)
+    absentThreshold: toNonNegNum(form.value.absentThreshold, 7),
+    fullFlat: Number(form.value.fullFlat),         fullFlatMeal: Number(form.value.fullFlatMeal),
+    fullDaily: Number(form.value.fullDaily),       fullMealDaily: Number(form.value.fullMealDaily),
+    halfFlat: Number(form.value.halfFlat),         halfFlatMeal: Number(form.value.halfFlatMeal),
+    halfDaily: Number(form.value.halfDaily),       halfMealDaily: Number(form.value.halfMealDaily),
+    mixedFullDaily: toNonNegNum(form.value.mixedFullDaily, 0),
+    mixedHalfDaily: toNonNegNum(form.value.mixedHalfDaily, 0),
+    extraActivities: form.value.extraActivities
+      .map(ea => ({ ...ea, name: (ea.name || '').trim(), amount: toNonNegNum(ea.amount, 0), multiPerson: Boolean(ea.multiPerson) }))
+      .filter(ea => ea.name && ea.amount > 0)
   }
-  const singlePersonIds = rateData.extraActivities
-    .filter(ea => !ea.multiPerson)
-    .map(ea => ea.id)
-  if (singlePersonIds.length) {
-    await cleanupMultiPersonQty(mk, singlePersonIds)
+  try {
+    const singlePersonIds = rateData.extraActivities
+      .filter(ea => !ea.multiPerson)
+      .map(ea => ea.id)
+    if (singlePersonIds.length) {
+      await cleanupMultiPersonQty(mk, singlePersonIds)
+    }
+
+    await tuitionService.updateRates(mk, rateData)
+    allRates.value = { ...allRates.value, [mk]: rateData }
+
+    showDialog.value = false
+    $q.notify({ message: `${mk} 費率已儲存`, color: 'positive', icon: 'check' })
+  } catch (err) {
+    $q.notify({ message: `儲存費率失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
   }
-
-  allRates.value = { ...allRates.value, [mk]: rateData }
-  await tuitionService.updateRates(mk, rateData)
-
-  showDialog.value = false
-  $q.notify({ message: `${mk} 費率已儲存`, color: 'positive', icon: 'check' })
 }
 
 // ── 複製 ──

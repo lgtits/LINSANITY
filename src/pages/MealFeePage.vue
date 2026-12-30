@@ -426,6 +426,7 @@ import { studentService } from '../services/studentService'
 import { parentService } from '../services/parentService'
 import { localDate } from '../lib/datetime'
 import { buildExpenseMessage } from '../lib/messageBuilder'
+import { roundMoney, toPosInt } from '../lib/money'
 
 const $q = useQuasar()
 const loading = ref(true)
@@ -438,7 +439,7 @@ const gradeFilterOptions = [
 
 const weekdayNames = ['週日', '週一', '週二', '週三', '週四', '週五', '週六']
 const todayStr = localDate()
-const todayWeekday = weekdayNames[new Date().getDay()]
+const todayWeekday = weekdayNames[new Date(todayStr + 'T00:00:00').getDay()]
 
 // ── 點餐記錄 ──
 const todayOrders      = ref([])
@@ -465,9 +466,12 @@ const parentNameMap = computed(() => {
 })
 
 function parentIdOf(studentId) {
-  return studentParentMap.value[studentId] ?? studentId
+  return studentParentMap.value[studentId] || null
 }
 
+function recordParentId(record) {
+  return record.parentId || parentIdOf(record.studentId)
+}
 
 function groupByPerson(orderList) {
   const map = new Map()
@@ -483,6 +487,7 @@ function groupByPerson(orderList) {
         date: order.date,
         isStaff,
         studentId: order.studentId,
+        parentId: order.parentId || parentIdOf(order.studentId),
         staffId: order.staffId,
         displayName: isStaff ? order.staffName : order.studentName,
         grade: order.grade,
@@ -491,8 +496,9 @@ function groupByPerson(orderList) {
       })
     }
     const rec = map.get(key)
+    if (!rec.parentId && order.parentId) rec.parentId = order.parentId
     rec.orders.push(order)
-    rec.totalAmount += order.total
+    rec.totalAmount = roundMoney(rec.totalAmount + Number(order.total || 0))
   }
   return [...map.values()]
 }
@@ -514,7 +520,7 @@ const todayPeopleText = computed(() => {
   if (todayStaffCount.value) parts.push(`${todayStaffCount.value} 位老師`)
   return parts.length ? parts.join('・') : '0 位學生'
 })
-const todayTotal = computed(() => todayRecords.value.reduce((s, r) => s + r.totalAmount, 0))
+const todayTotal = computed(() => roundMoney(todayRecords.value.reduce((s, r) => s + r.totalAmount, 0)))
 
 const orderSearch   = ref('')
 const orderGrade    = ref(null)
@@ -620,38 +626,58 @@ async function refreshOrders() {
   }
 }
 
-// ── 刪除訂單 ──
+// ── 刪除訂單（防連點與重複退款）──
+const deletingOrder = ref(false)
+
 function confirmDeleteOrder(order) {
+  if (deletingOrder.value) return
   const personName = order.isStaff ? order.staffName : order.studentName
+  const orderTotal = roundMoney(order.total)
   $q.dialog({
     title: '刪除訂單',
     message: order.isStaff
-      ? `刪除 ${personName}「${order.restaurantName}」的訂單（$${order.total}）？`
-      : `刪除 ${personName}「${order.restaurantName}」的訂單，並退款 $${order.total}？`,
+      ? `刪除 ${personName}「${order.restaurantName}」的訂單（$${orderTotal}）？`
+      : `刪除 ${personName}「${order.restaurantName}」的訂單，並退款 $${orderTotal}？`,
     cancel: { flat: true, label: '取消' },
     ok: { color: 'negative', label: order.isStaff ? '刪除' : '刪除並退款' },
     persistent: true
   }).onOk(async () => {
-    await orderService.deleteOrder(order.id)
-    if (!order.isStaff) {
-      const pid = order.parentId || parentIdOf(order.studentId)
-      if (pid) {
-        await mealService.topup(pid, order.total, `退款：${order.restaurantName} ${order.date}`)
+    if (deletingOrder.value) return
+    deletingOrder.value = true
+    try {
+      const deleted = await orderService.deleteOrder(order.id)
+      if (!deleted) {
+        await refreshOrders()
+        $q.notify({ message: '此訂單已被刪除，未重複退款', color: 'warning', icon: 'info' })
+        return
       }
+      const actualRefund = roundMoney(deleted.total ?? orderTotal)
+      if (!order.isStaff) {
+        const pid = order.parentId || parentIdOf(order.studentId)
+        if (pid) {
+          await mealService.topup(pid, actualRefund, `退款：${order.restaurantName} ${order.date}`)
+        }
+      }
+      await refreshOrders()
+      $q.notify({
+        message: order.isStaff
+          ? `已刪除 ${personName} 的訂單`
+          : `已退款 $${actualRefund} 給 ${personName}`,
+        color: 'positive',
+        icon: order.isStaff ? 'delete' : 'savings'
+      })
+    } catch (err) {
+      $q.notify({ message: `刪除失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
+    } finally {
+      deletingOrder.value = false
     }
-    await refreshOrders()
-    $q.notify({
-      message: order.isStaff
-        ? `已刪除 ${personName} 的訂單`
-        : `已退款 $${order.total} 給 ${personName}`,
-      color: 'positive',
-      icon: order.isStaff ? 'delete' : 'savings'
-    })
   })
 }
 
 function confirmDeleteItem(order, item) {
-  const refund = item.price * (item.qty || 1)
+  if (deletingOrder.value) return
+  const qty = toPosInt(item.qty, 1)
+  const refund = roundMoney(roundMoney(item.price) * qty)
   $q.dialog({
     title: '刪除餐點',
     message: order.isStaff
@@ -661,21 +687,35 @@ function confirmDeleteItem(order, item) {
     ok: { color: 'negative', label: order.isStaff ? '刪除' : '刪除並退款' },
     persistent: true
   }).onOk(async () => {
-    await orderService.deleteOrderItem(order.id, item.itemId)
-    if (!order.isStaff) {
-      const pid = order.parentId || parentIdOf(order.studentId)
-      if (pid) {
-        await mealService.topup(pid, refund, `退款：${order.restaurantName} - ${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}`)
+    if (deletingOrder.value) return
+    deletingOrder.value = true
+    try {
+      const deleted = await orderService.deleteOrderItem(order.id, item.itemId)
+      if (!deleted) {
+        await refreshOrders()
+        $q.notify({ message: '此餐點已被刪除，未重複退款', color: 'warning', icon: 'info' })
+        return
       }
+      const actualRefund = roundMoney(roundMoney(deleted.price) * toPosInt(deleted.qty, 1))
+      if (!order.isStaff) {
+        const pid = order.parentId || parentIdOf(order.studentId)
+        if (pid) {
+          await mealService.topup(pid, actualRefund, `退款：${order.restaurantName} - ${item.menuItemName}${qty > 1 ? '×' + qty : ''}`)
+        }
+      }
+      await refreshOrders()
+      $q.notify({
+        message: order.isStaff
+          ? `已刪除「${item.menuItemName}${qty > 1 ? '×' + qty : ''}」`
+          : `已退款 $${actualRefund}（${item.menuItemName}${qty > 1 ? '×' + qty : ''}）`,
+        color: 'positive',
+        icon: order.isStaff ? 'delete' : 'savings'
+      })
+    } catch (err) {
+      $q.notify({ message: `刪除失敗：${err?.message || err}`, color: 'negative', icon: 'error' })
+    } finally {
+      deletingOrder.value = false
     }
-    await refreshOrders()
-    $q.notify({
-      message: order.isStaff
-        ? `已刪除「${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}」`
-        : `已退款 $${refund}（${item.menuItemName}${item.qty > 1 ? '×' + item.qty : ''}）`,
-      color: 'positive',
-      icon: order.isStaff ? 'delete' : 'savings'
-    })
   })
 }
 
@@ -684,7 +724,7 @@ const todayTopupsByParent = computed(() => {
   const map = {}
   for (const tx of allTransactions.value) {
     if (tx.type !== 'topup') continue
-    const txDate = (tx.datetime || tx.date || '').slice(0, 10)
+    const txDate = (tx.date || tx.datetime || '').slice(0, 10)
     if (txDate !== todayStr) continue
     if (!map[tx.parentId]) map[tx.parentId] = []
     map[tx.parentId].push({ amount: tx.amount, note: tx.note || '' })
@@ -692,18 +732,35 @@ const todayTopupsByParent = computed(() => {
   return map
 })
 
-// ── 通知文字（以家長為單位，含當日所有孩子訂單 + 今日儲值）──
+// 今日現金退費，依 parentId 分組
+const todayRefundsByParent = computed(() => {
+  const map = {}
+  for (const tx of allTransactions.value) {
+    if (tx.type !== 'refund') continue
+    const txDate = (tx.date || tx.datetime || '').slice(0, 10)
+    if (txDate !== todayStr) continue
+    if (!map[tx.parentId]) map[tx.parentId] = []
+    map[tx.parentId].push({ amount: tx.amount, note: tx.note || '' })
+  }
+  return map
+})
+
+// ── 通知文字（以家長為單位，含當日所有孩子訂單 + 今日儲值 + 退費）──
 function buildParentDayNotification(record) {
-  const parentId = parentIdOf(record.studentId)
-  const familyRecords = todayRecords.value.filter(r => !r.isStaff && parentIdOf(r.studentId) === parentId)
+  const parentId = recordParentId(record)
+  const familyRecords = parentId
+    ? todayRecords.value.filter(r => !r.isStaff && recordParentId(r) === parentId)
+    : [record]
   const kids = familyRecords.map(rec => ({ name: rec.displayName, total: rec.totalAmount, orders: rec.orders }))
-  const topups = todayTopupsByParent.value[parentId] || []
+  const topups = parentId ? (todayTopupsByParent.value[parentId] || []) : []
+  const refunds = parentId ? (todayRefundsByParent.value[parentId] || []) : []
   return buildExpenseMessage({
-    parentName: parentNameMap.value[parentId] ?? '',
+    parentName: parentId ? (parentNameMap.value[parentId] ?? '') : '',
     date: record.date,
     kids,
-    balance: balances.value[parentId] ?? 0,
-    topups
+    balance: parentId ? (balances.value[parentId] ?? 0) : 0,
+    topups,
+    refunds
   })
 }
 
@@ -718,20 +775,23 @@ async function copyOneStudentNotification(record) {
 
 async function copyAllNotification() {
   const studentRecords = todayRecords.value.filter(r => !r.isStaff)
-  const studentTotal = studentRecords.reduce((s, r) => s + r.totalAmount, 0)
+  const studentTotal = roundMoney(studentRecords.reduce((s, r) => s + r.totalAmount, 0))
   const divider = '─'.repeat(22)
   const lines = [`📢 今日點餐通知 ${todayStr}（${todayWeekday}）`, divider]
 
-  const seenParents = new Set()
+  const seenKeys = new Set()
   for (const record of studentRecords) {
-    const pid = parentIdOf(record.studentId)
-    if (seenParents.has(pid)) continue
-    seenParents.add(pid)
+    const pid = recordParentId(record)
+    const groupKey = pid || `student_${record.studentId || record.displayName}`
+    if (seenKeys.has(groupKey)) continue
+    seenKeys.add(groupKey)
 
-    const familyRecords = studentRecords.filter(r => parentIdOf(r.studentId) === pid)
-    const balance = balances.value[pid] ?? 0
+    const familyRecords = pid
+      ? studentRecords.filter(r => recordParentId(r) === pid)
+      : [record]
+    const balance = pid ? (balances.value[pid] ?? 0) : 0
     const warning = balance < 100 ? ' ⚠️' : ''
-    const familyTotal = familyRecords.reduce((s, r) => s + r.totalAmount, 0)
+    const familyTotal = roundMoney(familyRecords.reduce((s, r) => s + r.totalAmount, 0))
 
     if (familyRecords.length === 1) {
       const rec = familyRecords[0]
@@ -769,9 +829,9 @@ function flattenRecord(record) {
       '身分/年級': record.isStaff ? '老師' : `${record.grade}年級`,
       '餐廳': o.restaurantName,
       '餐點': i.menuItemName,
-      '數量': i.qty || 1,
-      '單價': i.price,
-      '小計': i.price * (i.qty || 1)
+      '數量': toPosInt(i.qty, 1),
+      '單價': roundMoney(i.price),
+      '小計': roundMoney(roundMoney(i.price) * toPosInt(i.qty, 1))
     }))
   )
 }

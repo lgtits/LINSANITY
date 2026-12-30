@@ -1,8 +1,15 @@
 name: Backup Supabase
 
 on:
-  push:
-    branches: [main]
+  # 每日台灣時間 03:00（UTC 19:00）自動備份一次
+  schedule:
+    - cron: '0 19 * * *'
+  # 亦支援於 GitHub Actions 頁面手動觸發
+  workflow_dispatch:
+
+concurrency:
+  group: backup-supabase
+  cancel-in-progress: false
 
 jobs:
   backup:
@@ -21,18 +28,20 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
-        run: node scripts/backup-supabase.mjs
+        run: node scripts/backup-supabase.mjs --out backups/latest
 
       - name: Push to backup repo
         env:
           BACKUP_TOKEN: ${{ secrets.BACKUP_REPO_TOKEN }}
           BACKUP_REPO: ${{ secrets.BACKUP_REPO }}
         run: |
-          git clone https://x-access-token:${BACKUP_TOKEN}@github.com/${BACKUP_REPO}.git _backup_repo
-          cp -r backups/. _backup_repo/
+          git clone --depth 1 https://x-access-token:${BACKUP_TOKEN}@github.com/${BACKUP_REPO}.git _backup_repo
+          # 移除舊版時間戳目錄（仍保留在 Git 歷史中）並以最新 latest/ 取代
+          rm -rf _backup_repo/backup-20* _backup_repo/latest
+          cp -r backups/latest _backup_repo/latest
           cd _backup_repo
           git config user.email "github-actions@github.com"
           git config user.name "GitHub Actions"
-          git add .
-          git diff --cached --quiet || git commit -m "backup $(date -u +%Y-%m-%dT%H:%M:%SZ) @ ${{ github.sha }}"
+          git add -A
+          git diff --cached --quiet || git commit -m "backup $(TZ=Asia/Taipei date +%Y-%m-%d_%H:%M:%S+08:00) (${{ github.event_name }})"
           git push

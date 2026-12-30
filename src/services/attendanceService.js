@@ -1,41 +1,84 @@
 import { api } from '../lib/api'
-import { supabase, isDemoMode } from '../lib/supabase'
+import { supabase, isDemoMode, fetchAllRows } from '../lib/supabase'
 
 // calendar 為 null 時不帶入，讓前端用 total/absent 還原
+// extraActivitiesSynced 為 false 表示尚未在簽到頁手動修改活動，應跟隨預先報名
 const toApp = r => {
-  const o = { totalDays: r.total_days, absentDays: r.absent_days, extraActivities: r.extra_activities || [] }
+  const synced = r.extra_activities_synced !== undefined
+    ? Boolean(r.extra_activities_synced)
+    : Boolean(Array.isArray(r.extra_activities) && r.extra_activities.length > 0)
+  const o = {
+    totalDays: Number(r.total_days || 0),
+    absentDays: Number(r.absent_days || 0),
+    extraActivitiesSynced: synced
+  }
+  if (synced) o.extraActivities = r.extra_activities || []
   if (r.calendar) o.calendar = r.calendar
   return o
 }
-const keyToCol = { totalDays: 'total_days', absentDays: 'absent_days', calendar: 'calendar', extraActivities: 'extra_activities' }
+
+const normalizeDemo = r => {
+  const synced = r.extraActivitiesSynced !== undefined
+    ? Boolean(r.extraActivitiesSynced)
+    : r.extraActivities !== undefined
+  const o = {
+    totalDays: Number(r.totalDays || 0),
+    absentDays: Number(r.absentDays || 0),
+    extraActivitiesSynced: synced
+  }
+  if (synced) o.extraActivities = r.extraActivities || []
+  if (r.calendar) o.calendar = r.calendar
+  return o
+}
+
+const keyToCol = {
+  totalDays: 'total_days',
+  absentDays: 'absent_days',
+  calendar: 'calendar',
+  extraActivities: 'extra_activities',
+  extraActivitiesSynced: 'extra_activities_synced'
+}
 
 export const attendanceService = {
   async getLogs(monthKey) {
     if (isDemoMode) {
       const all = await api.get('attendanceLogs')
-      return all[monthKey] || {}
+      const raw = all[monthKey] || {}
+      const map = {}
+      for (const [sid, r] of Object.entries(raw)) map[sid] = normalizeDemo(r)
+      return map
     }
-    const { data, error } = await supabase.from('attendance_logs').select('*')
-      .eq('month_key', monthKey)
-    if (error) throw error
+    const data = await fetchAllRows(() =>
+      supabase.from('attendance_logs').select('*')
+        .eq('month_key', monthKey)
+        .order('student_id', { ascending: true })
+    )
     const map = {}
     for (const r of data) map[r.student_id] = toApp(r)
     return map
   },
 
-  async updateLog(monthKey, studentId, key, value) {
+  async saveLog(monthKey, studentId, fields) {
     if (isDemoMode) {
       await api.mutate('attendanceLogs', data => {
         if (!data[monthKey]) data[monthKey] = {}
-        if (!data[monthKey][studentId]) data[monthKey][studentId] = { totalDays: 0, absentDays: 0, extraActivities: [] }
-        data[monthKey][studentId][key] = value
+        const cur = data[monthKey][studentId] || { totalDays: 0, absentDays: 0 }
+        data[monthKey][studentId] = { ...cur, ...fields }
       })
       return
     }
-    const col = keyToCol[key]
-    // upsert 避免 concurrent calls（calendar + totalDays + absentDays）同時搶 INSERT 產生 PK 衝突
+    const row = { month_key: monthKey, student_id: studentId }
+    for (const [k, v] of Object.entries(fields)) {
+      if (keyToCol[k]) row[keyToCol[k]] = v
+    }
     const { error } = await supabase.from('attendance_logs')
-      .upsert({ month_key: monthKey, student_id: studentId, [col]: value }, { onConflict: 'month_key,student_id' })
+      .upsert(row, { onConflict: 'month_key,student_id' })
     if (error) throw error
+  },
+
+  async updateLog(monthKey, studentId, key, value) {
+    const fields = { [key]: value }
+    if (key === 'extraActivities') fields.extraActivitiesSynced = true
+    return this.saveLog(monthKey, studentId, fields)
   }
 }

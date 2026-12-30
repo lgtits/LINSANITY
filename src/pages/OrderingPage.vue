@@ -755,6 +755,7 @@ import { broadcastService } from '../services/broadcastService'
 import { lineContactService } from '../services/lineContactService'
 import { localDate, localDateTime } from '../lib/datetime'
 import { buildRestaurantOrderMessage } from '../lib/messageBuilder'
+import { roundMoney, toPosInt } from '../lib/money'
 
 const $q = useQuasar()
 const router = useRouter()
@@ -826,7 +827,7 @@ const orderedStudents = computed(() => studentOrders.value.filter(o => o.items.l
 const totalOrderedItems = computed(() =>
   orderedStudents.value.reduce((sum, o) => sum + o.items.length, 0)
 )
-const grandTotal = computed(() => orderedStudents.value.reduce((s, o) => s + getSubtotal(o), 0))
+const grandTotal = computed(() => roundMoney(orderedStudents.value.reduce((s, o) => s + getSubtotal(o), 0)))
 const extraStudentOptions = computed(() => {
   const inList = new Set(studentOrders.value.filter(o => !o.isStaff).map(o => o.studentId))
   return allStudents.value
@@ -878,19 +879,19 @@ const confirmedBatches = computed(() => {
     }
     const batch = map.get(key)
     batch.studentOrders.push(order)
-    batch.batchTotal += order.total
+    batch.batchTotal = roundMoney(batch.batchTotal + Number(order.total || 0))
   }
   const batches = [...map.values()]
   for (const b of batches) {
     const im = new Map()
     for (const order of b.studentOrders) {
       for (const item of order.items) {
-        const qty = item.qty || 1
+        const qty = toPosInt(item.qty, 1)
         const k = `${item.menuItemId || item.menuItemName}__${qty}`
         if (!im.has(k)) im.set(k, { key: k, name: item.menuItemName, qty, count: 0, amount: 0 })
         const e = im.get(k)
         e.count += 1
-        e.amount += item.price * qty
+        e.amount = roundMoney(e.amount + roundMoney(item.price) * qty)
       }
     }
     const summary = [...im.values()].sort(
@@ -993,7 +994,7 @@ function onDragEnd() {
 
 onBeforeUnmount(onDragEnd)
 
-const confirmedTotal = computed(() => confirmedBatches.value.reduce((s, b) => s + b.batchTotal, 0))
+const confirmedTotal = computed(() => roundMoney(confirmedBatches.value.reduce((s, b) => s + b.batchTotal, 0)))
 const confirmedStudentCount = computed(() =>
   new Set(confirmedOrders.value.filter(o => !o.isStaff).map(o => o.studentId || o.studentName)).size
 )
@@ -1008,7 +1009,7 @@ const confirmedPeopleText = computed(() => {
 })
 
 function getSubtotal(order) {
-  return order.items.reduce((s, i) => s + i.price * (i.qty || 1), 0)
+  return roundMoney(order.items.reduce((s, i) => s + roundMoney(i.price) * toPosInt(i.qty, 1), 0))
 }
 
 function currentDatetime() {
@@ -1328,17 +1329,36 @@ async function saveNewMenuItem() {
 const confirming = ref(false)
 
 async function confirmOrder() {
-  const toOrder = orderedStudents.value
+  const toOrder = [...orderedStudents.value]
   if (confirming.value || !toOrder.length) return
 
+  // 送出前先檢查所有學生皆有綁定家長，避免訂單寫入後扣款失敗造成免費訂單
+  const missingParent = toOrder.filter(o => !o.isStaff && !o.parentId)
+  if (missingParent.length) {
+    $q.notify({
+      message: `以下學生尚未指定家長，無法扣款：${missingParent.map(o => o.name).join('、')}`,
+      color: 'negative',
+      icon: 'error',
+      timeout: 5000
+    })
+    return
+  }
+
   confirming.value = true
+  let succeededCount = 0
+  let succeededTotal = 0
   try {
     const restaurant = restaurants.value.find(r => r.id === selectedRestaurantId.value)
     const batchId = batchUid()
     const datetime = currentDatetime()
 
     for (const o of toOrder) {
-      const total = getSubtotal(o)
+      const cleanItems = o.items.map(i => ({
+        ...i,
+        price: roundMoney(i.price),
+        qty: toPosInt(i.qty, 1)
+      }))
+      const total = roundMoney(cleanItems.reduce((s, i) => s + roundMoney(i.price * i.qty), 0))
       await orderService.saveOrder({
         batchId,
         date: orderDate.value,
@@ -1351,10 +1371,10 @@ async function confirmOrder() {
         parentId: o.isStaff ? null : o.parentId,
         staffId: o.isStaff ? o.staffId : null,
         staffName: o.isStaff ? o.name : null,
-        items: o.items
+        items: cleanItems
       })
       if (!o.isStaff) {
-        const itemsText = o.items
+        const itemsText = cleanItems
           .map(i => (i.qty > 1 ? `${i.menuItemName}×${i.qty}` : i.menuItemName))
           .join('、')
         await mealService.deduct(
@@ -1365,24 +1385,31 @@ async function confirmOrder() {
           orderDate.value
         )
       }
+      // 每位完成立即清空，避免中途失敗重試時對已成功學生重複下單與扣款
+      o.items = []
+      succeededCount += 1
+      succeededTotal = roundMoney(succeededTotal + total)
     }
 
     $q.notify({
-      message: `點餐完成！${toOrder.length} 位・$${grandTotal.value}`,
+      message: `點餐完成！${succeededCount} 位・$${succeededTotal}`,
       color: 'positive',
       icon: 'check_circle',
       timeout: 3000
     })
 
-    studentOrders.value.forEach(o => {
-      o.items = []
-    })
     await loadConfirmedOrders()
   } catch (err) {
+    if (succeededCount > 0) {
+      await loadConfirmedOrders().catch(() => {})
+    }
     $q.notify({
-      message: `點餐送出失敗：${err?.message || err}`,
+      message: succeededCount > 0
+        ? `部分失敗（已成功 ${succeededCount} 位，其餘請重試）：${err?.message || err}`
+        : `點餐送出失敗：${err?.message || err}`,
       color: 'negative',
-      icon: 'error'
+      icon: 'error',
+      timeout: 5000
     })
   } finally {
     confirming.value = false

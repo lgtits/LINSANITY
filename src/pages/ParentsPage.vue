@@ -561,6 +561,7 @@ import { studentService } from '../services/studentService'
 import { mealService } from '../services/mealService'
 import { lineContactService } from '../services/lineContactService'
 import { restaurantService } from '../services/restaurantService'
+import { roundMoney } from '../lib/money'
 
 const $q = useQuasar()
 const loading = ref(true)
@@ -788,17 +789,34 @@ function openRefund(p) {
   showRefund.value = true
 }
 
+let refundConfirmOpen = false
+
 async function doRefund() {
-  const amount = Number(refundAmount.value)
+  if (refunding.value || refundConfirmOpen) return
+  const amount = roundMoney(Number(refundAmount.value))
   const p = refundTarget.value
+  if (!p || !Number.isFinite(amount) || amount <= 0 || amount > refundBalance.value) return
+  refundConfirmOpen = true
+  const remaining = roundMoney(refundBalance.value - amount)
   $q.dialog({
     title: '確認退費',
-    message: `退還 $${amount} 給 ${p.name}？退費後餘額為 $${refundBalance.value - amount}。`,
+    message: `退還 $${amount} 給 ${p.name}？退費後餘額為 $${remaining}。`,
     cancel: true,
     ok: { color: 'negative', label: '確認退費' },
   }).onOk(async () => {
+    if (refunding.value) return
     refunding.value = true
     try {
+      // 送出前再次抓取最新餘額，防止多分頁重複退費造成透支
+      const latestBalance = await mealService.getBalance(p.id)
+      if (amount > latestBalance) {
+        balances.value = { ...balances.value, [p.id]: latestBalance }
+        $q.notify({
+          message: `餘額已變動（目前 $${latestBalance}），無法退還 $${amount}`,
+          color: 'warning', icon: 'warning',
+        })
+        return
+      }
       await mealService.refund(p.id, amount, refundNote.value || `退費 $${amount}（現金退回）`)
       ;[balances.value, allTransactions.value] = await Promise.all([
         mealService.getAllBalances(),
@@ -814,6 +832,8 @@ async function doRefund() {
     } finally {
       refunding.value = false
     }
+  }).onDismiss(() => {
+    refundConfirmOpen = false
   })
 }
 

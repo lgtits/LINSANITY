@@ -555,6 +555,7 @@ import { studentService } from '../services/studentService'
 import { tuitionService } from '../services/tuitionService'
 import { attendanceService } from '../services/attendanceService'
 import { localDate } from '../lib/datetime'
+import { roundMoney, toPosInt } from '../lib/money'
 
 const $router = useRouter()
 const $q = useQuasar()
@@ -622,21 +623,51 @@ const showImportDialog = ref(false)
 const importDiffs = ref([])
 const importing = ref(false)
 
+// 無 calendar 欄位時依 totalDays / absentDays 還原（不改動原物件）
+function buildReconstructedCalendar(studentId, log) {
+  if (log?.calendar) return { ...log.calendar }
+  const classType = enrollment.value?.[studentId]?.classType
+  const year = selectedYear.value
+  const month = selectedMonth.value
+  const daysInMonth = new Date(year, month, 0).getDate()
+  const cal = {}
+  for (let d = 1; d <= daysInMonth; d++) cal[d] = 'none'
+  if (classType === 'mixed') return cal
+
+  const weekdays = []
+  const weekends = []
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = new Date(year, month - 1, d).getDay()
+    if (dow >= 1 && dow <= 5) weekdays.push(d)
+    else weekends.push(d)
+  }
+  const orderedDays = [...weekdays, ...weekends]
+  const absent = log?.absentDays || 0
+  const present = Math.max(0, (log?.totalDays || 0) - absent)
+  let idx = 0
+  for (let i = 0; i < absent && idx < orderedDays.length; i++) cal[orderedDays[idx++]] = 'absent'
+  for (let i = 0; i < present && idx < orderedDays.length; i++) cal[orderedDays[idx++]] = 'present'
+  return cal
+}
+
 function openImportFromTuition() {
+  if (loadingMonth.value) return
   const diffs = []
   for (const [studentId, planned] of Object.entries(plannedAtt.value)) {
-    if (!planned.calendar || !enrollment.value[studentId]) continue
+    if (!planned.calendar || !enrollment.value?.[studentId]) continue
     const classType = enrollment.value[studentId]?.classType
+    if (classType === 'none') continue
+    const student = allStudents.value.find(s => s.id === studentId)
+    if (!student) continue
     const leaveStatus = classType === 'mixed' ? 'leave' : 'absent'
     const log = logs.value[studentId]
-    const curCal = log?.calendar || {}
+    const curCal = buildReconstructedCalendar(studentId, log)
     const days = Object.entries(planned.calendar)
       .filter(([day, status]) => status === leaveStatus && (curCal[day] === undefined || curCal[day] === 'none'))
       .map(([day]) => Number(day))
       .sort((a, b) => a - b)
     if (!days.length) continue
-    const student = allStudents.value.find(s => s.id === studentId)
-    diffs.push({ studentId, name: student?.name || studentId, classType, leaveStatus, days })
+    diffs.push({ studentId, name: student.name, classType, leaveStatus, days })
   }
   if (!diffs.length) {
     $q.notify({ message: '沒有新的請假日需要帶入', color: 'info', icon: 'info' })
@@ -647,12 +678,13 @@ function openImportFromTuition() {
 }
 
 async function confirmImportFromTuition() {
+  if (loadingMonth.value || importing.value) return
   importing.value = true
   try {
     const mk = monthKey.value
     for (const d of importDiffs.value) {
-      const log = logs.value[d.studentId] || { totalDays: 0, absentDays: 0, calendar: {} }
-      const cal = { ...(log.calendar || {}) }
+      const log = logs.value[d.studentId] || { totalDays: 0, absentDays: 0, extraActivitiesSynced: false }
+      const cal = buildReconstructedCalendar(d.studentId, log)
       d.days.forEach(day => { cal[day] = d.leaveStatus })
       let present = 0, absent = 0
       Object.values(cal).forEach(s => {
@@ -666,9 +698,7 @@ async function confirmImportFromTuition() {
       })
       const totalDays = present + absent
       const absentDays = absent
-      await attendanceService.updateLog(mk, d.studentId, 'calendar', cal)
-      await attendanceService.updateLog(mk, d.studentId, 'totalDays', totalDays)
-      await attendanceService.updateLog(mk, d.studentId, 'absentDays', absentDays)
+      await attendanceService.saveLog(mk, d.studentId, { calendar: cal, totalDays, absentDays })
       logs.value[d.studentId] = { ...log, calendar: cal, totalDays, absentDays }
     }
     $q.notify({ message: `已帶入 ${importDiffs.value.length} 位學生的請假記錄`, color: 'positive', icon: 'move_down' })
@@ -686,33 +716,41 @@ function calcTuitionBase(classType, withMeal, totalDays, absentDays, calendar) {
     const vals = Object.values(calendar)
     const fullDays = vals.filter(s => s === 'full').length
     const halfDays = vals.filter(s => s === 'half').length
-    return fullDays * (rates.value.mixedFullDaily || 0) + halfDays * (rates.value.mixedHalfDaily || 0)
+    return roundMoney(fullDays * (rates.value.mixedFullDaily || 0) + halfDays * (rates.value.mixedHalfDaily || 0))
   }
   const attended = Math.max(0, totalDays - absentDays)
-  const threshold = rates.value.absentThreshold
+  const threshold = rates.value.absentThreshold ?? 7
   if (classType === 'full') {
-    if (absentDays > threshold) return attended * (withMeal ? rates.value.fullMealDaily : rates.value.fullDaily)
-    return withMeal ? rates.value.fullFlatMeal : rates.value.fullFlat
+    if (absentDays > threshold) {
+      const rate = withMeal ? rates.value.fullMealDaily : rates.value.fullDaily
+      return rate == null ? null : roundMoney(attended * rate)
+    }
+    const flat = withMeal ? rates.value.fullFlatMeal : rates.value.fullFlat
+    return flat == null ? null : roundMoney(flat)
   } else {
-    if (absentDays > threshold) return attended * (withMeal ? rates.value.halfMealDaily : rates.value.halfDaily)
-    return withMeal ? rates.value.halfFlatMeal : rates.value.halfFlat
+    if (absentDays > threshold) {
+      const rate = withMeal ? rates.value.halfMealDaily : rates.value.halfDaily
+      return rate == null ? null : roundMoney(attended * rate)
+    }
+    const flat = withMeal ? rates.value.halfFlatMeal : rates.value.halfFlat
+    return flat == null ? null : roundMoney(flat)
   }
 }
 
 function calcExtraFee(selectedItems) {
   if (!rates.value?.extraActivities?.length || !selectedItems?.length) return 0
-  return selectedItems.reduce((sum, item) => {
+  return roundMoney(selectedItems.reduce((sum, item) => {
     const def = rates.value.extraActivities.find(ea => ea.id === item.id)
     if (!def) return sum
-    const qty = def.multiPerson ? (item.qty || 1) : 1
-    return sum + def.amount * qty
-  }, 0)
+    const qty = def.multiPerson ? toPosInt(item.qty, 1) : 1
+    return sum + roundMoney(Number(def.amount || 0) * qty)
+  }, 0))
 }
 
 function calcFee(classType, withMeal, totalDays, absentDays, activityItems, calendar) {
   const base = calcTuitionBase(classType, withMeal, totalDays, absentDays, calendar)
   if (base === null) return null
-  return base + calcExtraFee(activityItems)
+  return roundMoney(base + calcExtraFee(activityItems))
 }
 
 function dailyRate(settings) {
@@ -742,12 +780,12 @@ function getSelectedIds(items) {
 }
 
 function normalizeActivities(items) {
-  if (!items?.length || !rates.value?.extraActivities) return items || []
+  if (!items?.length || !rates.value?.extraActivities) return (items || []).map(i => ({ ...i }))
   return items
     .filter(item => rates.value.extraActivities.some(ea => ea.id === item.id))
     .map(item => {
       const def = rates.value.extraActivities.find(ea => ea.id === item.id)
-      return def.multiPerson ? item : { ...item, qty: 1 }
+      return { ...item, qty: def.multiPerson ? toPosInt(item.qty, 1) : 1 }
     })
 }
 
@@ -766,45 +804,32 @@ const monthDays = computed(() => {
 // ── 取得該學生日曆（確保初始化） ──
 function getCalendar(studentId) {
   if (!logs.value[studentId]) {
-    logs.value[studentId] = { totalDays: 0, absentDays: 0, calendar: {} }
+    logs.value[studentId] = { totalDays: 0, absentDays: 0, extraActivitiesSynced: false, calendar: {} }
   }
   const log = logs.value[studentId]
   if (!log.calendar) {
-    const classType = enrollment.value[studentId]?.classType
-    const year = selectedYear.value
-    const month = selectedMonth.value
-    const daysInMonth = new Date(year, month, 0).getDate()
-    const cal = {}
-    if (classType === 'mixed') {
-      for (let d = 1; d <= daysInMonth; d++) cal[d] = 'none'
-    } else {
-      for (let d = 1; d <= daysInMonth; d++) cal[d] = 'none'
-      const weekdays = []
-      for (let d = 1; d <= daysInMonth; d++) {
-        const dow = new Date(year, month - 1, d).getDay()
-        if (dow >= 1 && dow <= 5) weekdays.push(d)
-      }
-      const absent = log.absentDays || 0
-      const present = Math.max(0, (log.totalDays || 0) - absent)
-      let idx = 0
-      for (let i = 0; i < absent && idx < weekdays.length; i++) cal[weekdays[idx++]] = 'absent'
-      for (let i = 0; i < present && idx < weekdays.length; i++) cal[weekdays[idx++]] = 'present'
-    }
-    log.calendar = cal
+    log.calendar = buildReconstructedCalendar(studentId, log)
   }
   return log.calendar
 }
 
+function getEffectiveAttendedActivities(studentId) {
+  const log = logs.value[studentId]
+  const raw = log?.extraActivitiesSynced
+    ? (log.extraActivities || [])
+    : (enrollment.value?.[studentId]?.extraActivities || [])
+  return normalizeActivities(raw)
+}
+
 function toggleAttendanceActivity(studentId, activityId, checked) {
-  const log = logs.value[studentId] || { totalDays: 0, absentDays: 0 }
-  const raw = log.extraActivities !== undefined
-    ? [...log.extraActivities]
-    : [...(enrollment.value?.[studentId]?.extraActivities || [])]
-  const current = normalizeActivities(raw)
+  if (loadingMonth.value) return
+  const current = getEffectiveAttendedActivities(studentId)
 
   if (checked) {
-    const enrolledItem = normalizeActivities(enrollment.value?.[studentId]?.extraActivities || []).find(i => i.id === activityId)
-    current.push({ id: activityId, qty: enrolledItem?.qty || 1 })
+    if (!current.some(i => i.id === activityId)) {
+      const enrolledItem = normalizeActivities(enrollment.value?.[studentId]?.extraActivities || []).find(i => i.id === activityId)
+      current.push({ id: activityId, qty: enrolledItem?.qty || 1 })
+    }
     applyActivityUpdate(studentId, current)
   } else {
     const name = getActivityName(activityId)
@@ -822,22 +847,37 @@ function toggleAttendanceActivity(studentId, activityId, checked) {
 }
 
 function updateAttendanceActivityQty(studentId, activityId, qty) {
-  const log = logs.value[studentId] || { totalDays: 0, absentDays: 0 }
-  const raw = log.extraActivities !== undefined
-    ? [...log.extraActivities]
-    : [...(enrollment.value?.[studentId]?.extraActivities || [])]
-  const current = normalizeActivities(raw)
-  const item = current.find(i => i.id === activityId)
-  if (item) item.qty = Math.max(1, qty)
+  if (loadingMonth.value) return
+  const nextQty = toPosInt(qty, 1)
+  const current = getEffectiveAttendedActivities(studentId).map(i =>
+    i.id === activityId ? { ...i, qty: nextQty } : i
+  )
   applyActivityUpdate(studentId, current)
+}
+
+const logSaveChains = new Map()
+
+function enqueueLogSave(mk, studentId, fields) {
+  const key = `${mk}:${studentId}`
+  const prev = logSaveChains.get(key) || Promise.resolve()
+  const next = prev
+    .catch(() => {})
+    .then(() => attendanceService.saveLog(mk, studentId, fields))
+    .catch(err => {
+      console.error('[attendance] saveLog failed:', err)
+      $q.notify({ message: '儲存簽到記錄失敗', color: 'negative', icon: 'error' })
+    })
+  logSaveChains.set(key, next)
 }
 
 function applyActivityUpdate(studentId, items) {
   if (!logs.value[studentId]) {
     logs.value[studentId] = { totalDays: 0, absentDays: 0 }
   }
-  logs.value[studentId].extraActivities = items
-  attendanceService.updateLog(monthKey.value, studentId, 'extraActivities', items)
+  const cleanItems = items.map(i => ({ ...i }))
+  logs.value[studentId].extraActivities = cleanItems
+  logs.value[studentId].extraActivitiesSynced = true
+  enqueueLogSave(monthKey.value, studentId, { extraActivities: cleanItems, extraActivitiesSynced: true })
 }
 
 function recalcTotals(studentId) {
@@ -856,13 +896,15 @@ function recalcTotals(studentId) {
   })
   log.totalDays = present + absent
   log.absentDays = absent
-  const mk = monthKey.value
-  attendanceService.updateLog(mk, studentId, 'calendar', log.calendar)
-  attendanceService.updateLog(mk, studentId, 'totalDays', log.totalDays)
-  attendanceService.updateLog(mk, studentId, 'absentDays', log.absentDays)
+  enqueueLogSave(monthKey.value, studentId, {
+    calendar: { ...log.calendar },
+    totalDays: log.totalDays,
+    absentDays: log.absentDays
+  })
 }
 
 function applyToggle(studentId, dayNum) {
+  if (loadingMonth.value) return
   const cal = getCalendar(studentId)
   const classType = enrollment.value[studentId]?.classType
   const cur = cal[dayNum] || 'none'
@@ -921,11 +963,11 @@ const rows = computed(() => {
     .map(([studentId, settings]) => {
       const student = allStudents.value.find(s => s.id === studentId)
       if (!student) return null
-      const log = logs.value[studentId] || { totalDays: 0, absentDays: 0 }
+      const log = logs.value[studentId] || { totalDays: 0, absentDays: 0, extraActivitiesSynced: false }
       const attendDays = Math.max(0, log.totalDays - log.absentDays)
       const planned = plannedAtt.value[studentId] || { totalDays: 0, absentDays: 0 }
       const enrolledActivities = normalizeActivities(settings.extraActivities || [])
-      const attendedActivities = normalizeActivities(log.extraActivities !== undefined ? log.extraActivities : [...enrolledActivities])
+      const attendedActivities = normalizeActivities(log.extraActivitiesSynced ? (log.extraActivities || []) : enrolledActivities)
       // 簽到頁列出費率定義的全部活動，任何一項都能勾選補收（含報名沒有、簽到才補報的活動）
       const displayActivities = (rates.value?.extraActivities || []).map(ea => ({ id: ea.id }))
       const logCal = log.calendar || {}
@@ -948,7 +990,11 @@ const rows = computed(() => {
 
 const filteredRows = computed(() => {
   let list = rows.value
-  if (hideNoClass.value) list = list.filter(r => r.settings.classType !== 'none')
+  if (hideNoClass.value) {
+    list = list.filter(
+      r => r.settings.classType !== 'none' || r.enrolledActivities.length > 0 || r.attendedActivities.length > 0
+    )
+  }
   if (selectedGrade.value !== null) list = list.filter(r => r.student.grade === selectedGrade.value)
   if (selectedClassType.value !== 'all') list = list.filter(r => r.settings.classType === selectedClassType.value)
   const q = search.value?.trim().toLowerCase()
@@ -957,30 +1003,37 @@ const filteredRows = computed(() => {
 })
 
 const totalPrepaid = computed(() =>
-  hasRates.value ? filteredRows.value.reduce((s, r) => s + (r.prepaidFee ?? 0), 0) : null
+  hasRates.value ? roundMoney(filteredRows.value.reduce((s, r) => s + (r.prepaidFee ?? 0), 0)) : null
 )
 const totalCurrent = computed(() =>
-  hasRates.value ? filteredRows.value.reduce((s, r) => s + (r.currentFee ?? 0), 0) : null
+  hasRates.value ? roundMoney(filteredRows.value.reduce((s, r) => s + (r.currentFee ?? 0), 0)) : null
 )
 const totalRefund = computed(() =>
-  totalPrepaid.value === null ? null : totalPrepaid.value - totalCurrent.value
+  totalPrepaid.value === null ? null : roundMoney(totalPrepaid.value - totalCurrent.value)
 )
 
-// ── 載入月份 ──
+// ── 載入月份（含過期回應防呆）──
+let loadSeq = 0
+
 async function loadMonth(mk) {
+  const seq = ++loadSeq
   loadingMonth.value = true
   enrollment.value = null
   logs.value = {}
   plannedAtt.value = {}
-  const [enr, monthLogs, planned] = await Promise.all([
-    tuitionService.getEnrollment(mk),
-    attendanceService.getLogs(mk),
-    tuitionService.getAttendance(mk)
-  ])
-  enrollment.value = enr
-  logs.value = monthLogs
-  plannedAtt.value = planned
-  loadingMonth.value = false
+  try {
+    const [enr, monthLogs, planned] = await Promise.all([
+      tuitionService.getEnrollment(mk),
+      attendanceService.getLogs(mk),
+      tuitionService.getAttendance(mk)
+    ])
+    if (seq !== loadSeq || mk !== monthKey.value) return
+    enrollment.value = enr
+    logs.value = monthLogs
+    plannedAtt.value = planned
+  } finally {
+    if (seq === loadSeq) loadingMonth.value = false
+  }
 }
 
 watch(monthKey, loadMonth)
@@ -988,14 +1041,16 @@ watch(monthKey, loadMonth)
 onMounted(async () => {
   try {
     const mk = monthKey.value
-    const [students, enr, monthLogs, planned, fetchedRates] = await Promise.all([
+    const [active, archived, deleted, enr, monthLogs, planned, fetchedRates] = await Promise.all([
       studentService.getAll(),
+      studentService.getArchived(),
+      studentService.getDeleted(),
       tuitionService.getEnrollment(mk),
       attendanceService.getLogs(mk),
       tuitionService.getAttendance(mk),
       tuitionService.getRates()
     ])
-    allStudents.value = students
+    allStudents.value = [...active, ...archived, ...deleted]
     enrollment.value  = enr
     logs.value        = monthLogs
     plannedAtt.value  = planned
