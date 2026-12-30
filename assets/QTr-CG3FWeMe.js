@@ -1,1 +1,0 @@
-import{gn as e,pt as t,qt as n,sn as r}from"./index-D9KQ41fX.js";var i=n({name:`QTr`,props:{props:Object,noHover:Boolean},setup(n,{slots:i}){let a=r(()=>`q-tr`+(n.props===void 0||n.props.header===!0?``:` `+n.props.__trClass)+(n.noHover===!0?` q-tr--no-hover`:``));return()=>e(`tr`,{style:n.props?.__trStyle,class:a.value},t(i.default))}});export{i as t};

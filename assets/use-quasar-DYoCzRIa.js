@@ -1,1 +1,0 @@
-import{_n as e}from"./index-D9KQ41fX.js";function t(){return e(`_q_`)}export{t};
